@@ -2,7 +2,7 @@
 //   MAJOR: big releases (1.0.0 = the full game is playable)
 //   MINOR: new features
 //   PATCH: fixes and small changes (goes up on every "Push")
-const GAME_VERSION = '0.1.8';
+const GAME_VERSION = '0.3.2';
 document.getElementById('version').textContent = `v${GAME_VERSION}`;
 
 const video = document.getElementById('intro');
@@ -150,7 +150,7 @@ function handleHudAction(action) {
   switch (action) {
     case 'launch':
       if (!window.startPoint || launching) break;
-      askName().then((name) => { if (name) launch(); });
+      chooseNameAndMode().then((ok) => { if (ok) launch(); });
       break;
     case 'exit':
       exitToTitle();
@@ -524,6 +524,7 @@ function joinRoom(code) {
   socket = ws;
   ws.addEventListener('open', () => {
     if (window.startPoint) sendToServer({ type: 'setStart', ...window.startPoint });
+    if (lobbyMode === 'host') sendToServer({ type: 'settings', settings: hostSettings });   // what the host picked
     startPinging();
   });
   ws.addEventListener('message', (event) => {
@@ -534,6 +535,7 @@ function joinRoom(code) {
       socket = null;
       ws.close();
       stopPinging();
+      if (window.Game) window.Game.hide();
       if (lobbyMode === 'joined') {
         showRoomNotice(msg.reason || 'You left the room');
         setTimeout(() => { if (lobbyMode === 'joined') closeRoom(); }, 2200);
@@ -545,7 +547,7 @@ function joinRoom(code) {
     } else if (msg.type === 'state') {
       room = msg.room;
       updateLobby();
-      if (room.phase !== 'lobby') onGameStarted(room);
+      onGameStarted(room);
     } else if (msg.type === 'error') {
       // An out-of-date server doesn't know newer messages (Ready, names, ping)
       const text = msg.message === 'Unknown message'
@@ -559,6 +561,7 @@ function joinRoom(code) {
     if (socket !== ws) return;   // we closed it on purpose
     socket = null;
     stopPinging();
+    if (window.Game) window.Game.lost();
     if (lobbyMode === 'joined') roomTitle.textContent = 'Lost connection to the game server';
     lobbyStatus.textContent = event.code === 4001
       ? 'This game was opened in another tab'
@@ -588,10 +591,15 @@ function updateLobby() {
   const othersList = room.players.filter((p) => p.id !== playerId() && p.connected);
   const others = othersList.length;
   const readyCount = othersList.filter((p) => p.ready).length;
+  const s = room.settings || {};
+  const runners = s.runners || 1;
+  const need = Math.max(2, runners * 2);
+  const teams = `${runners} ${runners === 1 ? 'Runner' : 'Runners'} · ${s.taggers || 1} ${s.taggers === 1 ? 'Tagger' : 'Taggers'}`;
   if (!isHost) lobbyStatus.textContent = 'Waiting for the host to start';
-  else if (others === 0) lobbyStatus.textContent = 'Waiting for 1 or more people to join';
-  else lobbyStatus.textContent = `${others} ${others === 1 ? 'Person' : 'People'} Joined · ${readyCount} Ready`;
-  lobbyStart.disabled = !isHost || others === 0 || readyCount < others;   // everyone has to be ready
+  else if (others === 0) lobbyStatus.textContent = `Waiting for people to join · ${teams}`;
+  else if (others + 1 < need) lobbyStatus.textContent = `${others + 1}/${room.capacity || need} Players · need ${need} to start · ${teams}`;
+  else lobbyStatus.textContent = `${others + 1}/${room.capacity || others + 1} Players · ${readyCount} Ready · ${teams}`;
+  lobbyStart.disabled = !isHost || others + 1 < need || readyCount < others;   // everyone has to be ready
   if (lobbyMode === 'joined') renderRoom();
   else renderHostPanel();
 }
@@ -599,12 +607,9 @@ function updateLobby() {
 lobbyStart.addEventListener('click', () => sendToServer({ type: 'start' }));
 lobbyReturn.addEventListener('click', closeLaunch);
 
-// The game screen gets built next; for now just note that the game began
+// The gameplay screen lives in game.js
 function onGameStarted(state) {
-  if (onGameStarted.done) return;
-  onGameStarted.done = true;
-  lobbyStatus.textContent = 'Game started!';
-  console.log('Game started', state);
+  if (window.Game) window.Game.onState(state);
 }
 
 // ---------- Join a game (third title button) ----------
@@ -1158,4 +1163,90 @@ hostPanelToggle.addEventListener('click', () => {
   if (closed) panelSettleTimer = setTimeout(() => launchScreen.classList.add('panel-settled'), 720);
   hostPanelToggle.setAttribute('aria-expanded', String(!closed));
   hostPanelToggle.setAttribute('aria-label', closed ? 'Show player list' : 'Hide player list');
+});
+
+// ---------- Game mode (host picks it after typing a name) ----------
+const SETTINGS_KEY = 'geobouncer-settings';
+const modeScreen = document.getElementById('mode-screen');
+const modeOptions = [...modeScreen.querySelectorAll('.mode-option')];
+const modeSteppers = [...modeScreen.querySelectorAll('.mode-stepper')];
+const modeContinue = document.getElementById('mode-continue');
+const modeReturn = document.getElementById('mode-return');
+const modeFocusables = [...modeOptions, ...modeScreen.querySelectorAll('.mode-step'), modeContinue, modeReturn];
+const MAX_ROOM = 30;
+// Fair teams: never more runners than taggers, and everyone has to fit in the room (30 max)
+function settingLimits(key) {
+  if (key === 'runners') return [1, MAX_ROOM / 2];
+  if (key === 'taggers') return [hostSettings.runners, MAX_ROOM - hostSettings.runners];
+  return [1, 20];
+}
+
+let hostSettings = { mode: 'bounces', rounds: 5, maxBounces: 5, runners: 1, taggers: 5 };   // "Most bounces by a runner" is the default
+try { Object.assign(hostSettings, JSON.parse(localStorage.getItem(SETTINGS_KEY)) || {}); } catch { /* nothing saved */ }
+if (!(hostSettings.taggers >= hostSettings.runners)) hostSettings.taggers = Math.max(hostSettings.runners || 1, 1);
+let modeResolve = null;
+
+function renderModeScreen() {
+  modeOptions.forEach((btn) => btn.setAttribute('aria-checked', String(btn.dataset.mode === hostSettings.mode)));
+  modeSteppers.forEach((row) => {
+    const key = row.dataset.key;
+    const [min, max] = settingLimits(key);
+    row.querySelector('output').textContent = hostSettings[key];
+    row.querySelector('[data-step="-1"]').disabled = hostSettings[key] <= min;
+    row.querySelector('[data-step="1"]').disabled = hostSettings[key] >= max;
+  });
+  const total = hostSettings.runners + hostSettings.taggers;
+  document.getElementById('mode-room').textContent = `Room for ${total} players · needs at least ${Math.max(2, hostSettings.runners * 2)} to start`;
+}
+function askMode() {
+  return new Promise((resolve) => {
+    modeResolve = resolve;
+    renderModeScreen();
+    modeScreen.classList.add('is-visible');
+    modeFocusables.forEach((el) => el.removeAttribute('tabindex'));
+    setTimeout(() => modeContinue.focus(), 60);
+  });
+}
+function finishMode(result) {
+  if (!modeResolve) return;
+  const resolve = modeResolve;
+  modeResolve = null;
+  modeScreen.classList.remove('is-visible');
+  modeFocusables.forEach((el) => el.setAttribute('tabindex', '-1'));
+  resolve(result);
+}
+modeOptions.forEach((btn) => btn.addEventListener('click', () => {
+  hostSettings.mode = btn.dataset.mode;
+  renderModeScreen();
+}));
+modeSteppers.forEach((row) => row.querySelectorAll('.mode-step').forEach((btn) => btn.addEventListener('click', () => {
+  const key = row.dataset.key;
+  const [min, max] = settingLimits(key);
+  hostSettings[key] = Math.max(min, Math.min(max, hostSettings[key] + Number(btn.dataset.step)));
+  // More runners pulls the tagger count up with it, so the teams stay fair
+  if (hostSettings.taggers < hostSettings.runners) hostSettings.taggers = hostSettings.runners;
+  if (hostSettings.runners + hostSettings.taggers > MAX_ROOM) hostSettings.taggers = MAX_ROOM - hostSettings.runners;
+  renderModeScreen();
+})));
+modeScreen.addEventListener('submit', (e) => {
+  e.preventDefault();
+  try { localStorage.setItem(SETTINGS_KEY, JSON.stringify(hostSettings)); } catch { /* storage blocked */ }
+  finishMode(true);
+});
+modeReturn.addEventListener('click', () => finishMode(false));
+modeScreen.addEventListener('keydown', (e) => { if (e.key === 'Escape') { e.stopPropagation(); finishMode(false); } });
+
+// Launch: name first, then the mode. Return on the mode screen goes back to the name.
+async function chooseNameAndMode() {
+  for (;;) {
+    const name = await askName();
+    if (!name) return false;
+    if (await askMode()) return true;
+  }
+}
+
+// No right-click menu anywhere (it has "Reload Frame", which drops you out of the game).
+// Text boxes keep theirs so copy/paste still works.
+document.addEventListener('contextmenu', (e) => {
+  if (!e.target.closest('input, textarea')) e.preventDefault();
 });

@@ -1,4 +1,5 @@
 <!DOCTYPE html>
+<!-- If you see this, you've found an easter-egg -->
 <html lang="en">
 <head>
   <meta charset="UTF-8">
@@ -6,7 +7,7 @@
   <title>Geobouncer</title>
   <link rel="icon" type="image/svg+xml" href="assets/favicon.svg?v=2">
   <link rel="stylesheet" href="assets/leaflet.css">
-  <link rel="stylesheet" href="style.css?v=48">
+  <link rel="stylesheet" href="style.css?v=51">
 </head>
 <body>
   <!-- The stage is always 16:9 and covers the window, so the menu lines up with the video at any size -->
@@ -20,6 +21,7 @@
     <div class="map-wrap" id="map-wrap">
       <div id="map" class="map"></div>
       <div class="map-toast" id="map-toast" role="status"></div>
+      <button class="map-north" id="map-north" type="button" aria-label="Face north" hidden><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M8.38,16.25l5.05-1.45q0.5-0.15 0.86-0.51t0.51-0.86l1.45-5.050q0.07-0.28-0.14-0.49Q15.9,7.68 15.63,7.75L10.58,9.2q-0.5,0.15-0.86,0.51T9.2,10.58L7.75,15.63Q7.68,15.9 7.89,16.11t0.49,0.14ZM12,13.5q-0.63,0-1.06-0.44T10.5,12t0.44-1.06T12,10.5t1.06,0.44T13.5,12t-0.44,1.06T12,13.5ZM12,22q-2.07,0-3.9-0.79q-1.82-0.79-3.17-2.14Q3.58,17.73 2.79,15.9T2,12Q2,9.920 2.79,8.1Q3.58,6.27 4.93,4.93Q6.28,3.57 8.1,2.79Q9.93,2 12,2t3.9,0.79t3.17,2.14q1.35,1.35 2.14,3.17Q22,9.92 22,12t-0.79,3.9t-2.14,3.17q-1.35,1.35-3.17,2.14T12,22Z"/></svg></button>
       <div class="map-controls">
         <div class="map-toggle" role="group" aria-label="Map style">
           <button type="button" data-style="satellite" aria-pressed="false">Satellite</button>
@@ -132,6 +134,108 @@
       <button class="join-return name-return" id="name-return" type="button" tabindex="-1">Return</button>
     </form>
 
+    <!-- Gameplay: the runner's view on the left, the circle map you aim on at the right -->
+    <div class="game-screen" id="game-screen" aria-hidden="true">
+      <div class="game-view" id="game-view">
+        <div class="game-view-rot" id="game-view-rot"><div class="game-view-map" id="game-view-map"></div></div>
+        <div class="game-view-wait" id="game-view-wait"><span id="game-view-wait-text"></span></div>
+        <div class="game-tabs" id="game-tabs" role="tablist" aria-label="Runners" hidden></div>
+        <div class="game-timer" id="game-timer" hidden></div>
+        <button class="game-compass" id="game-compass" type="button" aria-label="Face north" tabindex="-1">
+          <svg id="game-needle" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M8.38,16.25l5.05-1.45q0.5-0.15 0.86-0.51t0.51-0.86l1.45-5.050q0.07-0.28-0.14-0.49Q15.9,7.68 15.63,7.75L10.58,9.2q-0.5,0.15-0.86,0.51T9.2,10.58L7.75,15.63Q7.68,15.9 7.89,16.11t0.49,0.14ZM12,13.5q-0.63,0-1.06-0.44T10.5,12t0.44-1.06T12,10.5t1.06,0.44T13.5,12t-0.44,1.06T12,13.5ZM12,22q-2.07,0-3.9-0.79q-1.82-0.79-3.17-2.14Q3.58,17.73 2.79,15.9T2,12Q2,9.920 2.79,8.1Q3.58,6.27 4.93,4.93Q6.28,3.57 8.1,2.79Q9.93,2 12,2t3.9,0.79t3.17,2.14q1.35,1.35 2.14,3.17Q22,9.92 22,12t-0.79,3.9t-2.14,3.17q-1.35,1.35-3.17,2.14T12,22Z"/></svg>
+        </button>
+        <div class="game-credit">Imagery &copy; Esri</div>
+      </div>
+
+      <div class="game-map-box">
+        <div class="game-map" id="game-map"></div>
+        <div class="game-credit game-credit--map">Map &copy; Esri</div>
+      </div>
+
+      <div class="game-stick" id="game-stick" aria-label="Joystick: pull back to aim" role="application" tabindex="-1">
+        <div class="game-stick-knob" id="game-stick-knob"></div>
+      </div>
+
+      <button class="game-list-btn" id="game-list-btn" type="button" aria-label="Leaderboard" aria-expanded="false" tabindex="-1"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M10,20q-0.42,0-0.71-0.29Q9,19.43 9,19V17q0-0.43 0.29-0.71Q9.58,16 10,16H21q0.43,0 0.71,0.29T22,17v2q0,0.43-0.29,0.71T21,20H10ZM3,8Q2.58,8 2.29,7.71Q2,7.43 2,7V5Q2,4.57 2.29,4.29T3,4H6Q6.43,4 6.71,4.29T7,5V7Q7,7.43 6.71,7.71T6,8H3Zm0,6q-0.42,0-0.71-0.29Q2,13.43 2,13V11q0-0.43 0.29-0.71T3,10H6q0.43,0 0.71,0.29T7,11v2q0,0.42-0.29,0.71T6,14H3Zm0,6q-0.42,0-0.71-0.29Q2,19.43 2,19V17q0-0.43 0.29-0.71T3,16H6q0.43,0 0.71,0.29T7,17v2q0,0.43-0.29,0.71T6,20H3Zm7-6q-0.42,0-0.71-0.29Q9,13.43 9,13V11q0-0.43 0.29-0.71Q9.58,10 10,10H21q0.43,0 0.71,0.29T22,11v2q0,0.42-0.29,0.71T21,14H10Zm0-6Q9.58,8 9.29,7.71Q9,7.43 9,7V5Q9,4.570 9.29,4.29Q9.58,4 10,4H21q0.43,0 0.71,0.29T22,5V7q0,0.43-0.29,0.71T21,8H10Z"/></svg></button>
+      <div class="game-board" id="game-board" hidden>
+        <div class="game-board-head"><span>Player List</span><span id="game-board-round"></span></div>
+        <ul class="game-board-list" id="game-board-list"></ul>
+        <button class="game-board-leave" id="game-board-leave" type="button">Leave Game</button>
+      </div>
+
+      <button class="game-ok" id="game-ok" type="button" aria-label="Hold to lock in" disabled tabindex="-1">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>
+      </button>
+      <button class="game-redo" id="game-redo" type="button" aria-label="Redo your aim" disabled tabindex="-1">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="M6.5 6.5l11 11M17.5 6.5l-11 11"/></svg>
+      </button>
+
+      <p class="game-status" id="game-status" role="status"></p>
+
+      <div class="game-over" id="game-over" hidden>
+        <h2 class="game-over-title">Game Over</h2>
+        <p class="game-over-winner" id="game-over-winner"></p>
+        <p class="game-over-mode" id="game-over-mode"></p>
+        <table class="game-over-table"><thead><tr><th></th><th>Player</th><th data-col="bounces">Bounces</th><th data-col="catches">Catches</th><th data-col="points">Points</th></tr></thead><tbody id="game-over-rows"></tbody></table>
+        <p class="game-over-wait" id="game-over-wait">Waiting for the host to play again</p>
+        <div class="game-over-actions">
+          <button class="game-over-leave" id="game-over-leave" type="button">Leave</button>
+          <button class="game-over-again" id="game-over-again" type="button">Play Again</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Host picks the game mode (after typing a name, before the rocket launches) -->
+    <form class="mode-screen" id="mode-screen" autocomplete="off">
+      <div class="join-box"></div>
+      <div class="join-label mode-label">
+        <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M5 21q-.43 0-.71-.29T4 20V4.5q0-.43.29-.71T5 3.5h7.17q.35 0 .63.22t.36.58l.24 1.2H18q.43 0 .71.29T19 6.5v8q0 .43-.29.71t-.71.29h-5.17q-.35 0-.63-.22t-.36-.58l-.24-1.2H6V20q0 .43-.29.71T5 21Z"/></svg>
+        <span>Pick a game mode</span>
+      </div>
+      <div class="mode-options" role="radiogroup" aria-label="Game mode">
+        <button type="button" class="mode-option" data-mode="bounces" role="radio" tabindex="-1">
+          <b>Most Bounces</b><span>The runner who escapes the most wins</span>
+        </button>
+        <button type="button" class="mode-option" data-mode="catches" role="radio" tabindex="-1">
+          <b>Most Catches</b><span>Whoever tags the runner the most wins</span>
+        </button>
+        <button type="button" class="mode-option" data-mode="points" role="radio" tabindex="-1">
+          <b>Most Points</b><span>Escapes and catches both score</span>
+        </button>
+      </div>
+      <div class="mode-steppers">
+        <div class="mode-stepper" data-key="rounds">
+          <span>Rounds</span>
+          <button type="button" class="mode-step" data-step="-1" aria-label="Fewer rounds" tabindex="-1">&minus;</button>
+          <output>5</output>
+          <button type="button" class="mode-step" data-step="1" aria-label="More rounds" tabindex="-1">+</button>
+        </div>
+        <div class="mode-stepper" data-key="maxBounces">
+          <span>Bounces per round</span>
+          <button type="button" class="mode-step" data-step="-1" aria-label="Fewer bounces" tabindex="-1">&minus;</button>
+          <output>5</output>
+          <button type="button" class="mode-step" data-step="1" aria-label="More bounces" tabindex="-1">+</button>
+        </div>
+      </div>
+      <div class="mode-steppers mode-steppers--teams">
+        <div class="mode-stepper" data-key="runners">
+          <span>Runners</span>
+          <button type="button" class="mode-step" data-step="-1" aria-label="Fewer runners" tabindex="-1">&minus;</button>
+          <output>1</output>
+          <button type="button" class="mode-step" data-step="1" aria-label="More runners" tabindex="-1">+</button>
+        </div>
+        <div class="mode-stepper" data-key="taggers">
+          <span>Taggers</span>
+          <button type="button" class="mode-step" data-step="-1" aria-label="Fewer taggers" tabindex="-1">&minus;</button>
+          <output>5</output>
+          <button type="button" class="mode-step" data-step="1" aria-label="More taggers" tabindex="-1">+</button>
+        </div>
+      </div>
+      <p class="mode-room" id="mode-room"></p>
+      <button class="name-continue mode-continue" id="mode-continue" type="submit" tabindex="-1">Continue</button>
+      <button class="join-return mode-return" id="mode-return" type="button" tabindex="-1">Return</button>
+    </form>
+
     <!-- Launch: rocket flies off, then the connect code rises into the middle -->
     <div class="launch-screen" id="launch-screen">
       <div class="launch-rocket" id="launch-rocket" aria-hidden="true">
@@ -164,7 +268,8 @@
   <div class="version" id="version" aria-hidden="true"></div>
   <div class="sound-hint" id="sound-hint" aria-hidden="true">Click anywhere for sound</div>
 
-  <script src="assets/map.js?v=19"></script>
-  <script src="main.js?v=48"></script>
+  <script src="assets/map.js?v=21"></script>
+  <script src="main.js?v=52"></script>
+  <script src="game.js?v=3"></script>
 </body>
 </html>
