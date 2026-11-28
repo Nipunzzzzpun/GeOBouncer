@@ -1,0 +1,1081 @@
+@font-face {
+  font-family: 'Montserrat';
+  src: url('assets/fonts/montserrat-latin-500-normal.woff2') format('woff2');
+  font-weight: 500;
+  font-display: swap;
+}
+@font-face {
+  font-family: 'Montserrat';
+  src: url('assets/fonts/montserrat-latin-200-normal.woff2') format('woff2');
+  font-weight: 200;
+  font-display: block;
+}
+
+*, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+html, body { height: 100%; }
+
+body {
+  background: #fefefe;          /* matches the video's last frame */
+  overflow: hidden;
+  user-select: none;
+  font-family: 'Montserrat', system-ui, sans-serif;
+}
+
+/* 16:9 box that always covers the window (same maths as object-fit: cover).
+   --u is 1% of the stage width, so everything inside scales with the video. */
+.stage {
+  --u: max(1vw, 1.7778vh);
+  position: fixed;
+  left: 50%;
+  top: 50%;
+  width: calc(var(--u) * 100);
+  height: calc(var(--u) * 56.25);
+  transform: translate(-50%, -50%);
+  background: #fefefe url('assets/title.jpg') center / cover no-repeat;  /* fallback if the video can't play */
+}
+
+.intro {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  background: #000;
+}
+
+.intro.is-hidden { display: none; }
+
+/* Icon row, placed under the title like in the design */
+.menu {
+  position: absolute;
+  left: 50%;
+  top: 79%;
+  transform: translate(-50%, -50%);
+  display: flex;
+  align-items: center;
+  gap: calc(var(--u) * 2.4);
+}
+
+.icon-btn {
+  width: calc(var(--u) * 1.9);
+  height: calc(var(--u) * 1.9);
+  min-width: 22px;
+  min-height: 22px;
+  display: grid;
+  place-items: center;
+  background: none;
+  border: 0;
+  color: #6b6b6b;
+  cursor: pointer;
+  pointer-events: none;
+  opacity: 0;
+  transform: translateY(calc(var(--u) * 0.8));
+  transition:
+    opacity 0.7s cubic-bezier(0.16, 1, 0.3, 1),
+    transform 0.7s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+/* Join works now, so it's black like Play (settings stays gray until it does something) */
+.icon-btn[data-action="modes"] { color: #000; }
+
+.icon-btn--main {
+  color: #000;
+  width: calc(var(--u) * 2.3);
+  height: calc(var(--u) * 2.3);
+}
+
+/* Revealed state (added by main.js when the video ends) */
+.menu.is-visible .icon-btn {
+  opacity: 1;
+  transform: translateY(0);
+  pointer-events: auto;
+}
+.menu.is-visible .icon-btn:nth-child(1) { transition-delay: 0s; }
+.menu.is-visible .icon-btn:nth-child(2) { transition-delay: 0.1s; }
+.menu.is-visible .icon-btn:nth-child(3) { transition-delay: 0.2s; }
+
+.icon-btn svg {
+  width: 100%;
+  height: 100%;
+  transition: transform 0.2s ease;
+}
+
+.icon-btn:hover svg { transform: scale(1.12); }
+
+.icon-btn:focus-visible {
+  outline: 2px solid #000;
+  outline-offset: 6px;
+  border-radius: 50%;
+}
+
+/* Leaving state (added when Play is pressed): center button fades first, then the sides */
+.menu.is-leaving { pointer-events: none; }   /* never block buttons underneath */
+.menu.is-leaving .icon-btn {
+  opacity: 0;
+  pointer-events: none;
+  transform: translateY(0);
+  transition: opacity 0.45s ease, transform 0.2s ease;
+}
+.menu.is-leaving .icon-btn:nth-child(2) { transition-delay: 0s; }
+.menu.is-leaving .icon-btn:nth-child(1),
+.menu.is-leaving .icon-btn:nth-child(3) { transition-delay: 0.15s; }
+
+/* ---------- Buttons shown with the map ---------- */
+.hud {
+  position: absolute;
+  inset: 0;
+  z-index: 2;            /* always above the map */
+  pointer-events: none;  /* only the buttons themselves are clickable */
+}
+
+.hud-btn {
+  background: none;
+  border: 0;
+  color: #000;
+  cursor: pointer;
+  display: grid;
+  place-items: center;
+  opacity: 0;
+  pointer-events: none;
+  translate: 0 calc(var(--u) * 0.6);
+  transition:
+    opacity 0.7s cubic-bezier(0.16, 1, 0.3, 1),
+    translate 0.7s cubic-bezier(0.16, 1, 0.3, 1),
+    scale 0.2s ease;
+}
+.hud-btn svg { width: 100%; height: 100%; display: block; }
+
+.hud.is-visible .hud-btn {
+  opacity: 1;
+  translate: 0 0;
+  pointer-events: auto;
+}
+
+/* No hover or click effects on these buttons (only the title screen icons have hover) */
+
+/* Grayed-out look, for any button that gets disabled */
+.hud-btn:disabled { color: #8a8a8a; cursor: default; }
+.launch-btn:disabled { border-color: #8a8a8a; }
+.side-btn--accent:disabled { color: #b4cbf8; }   /* pale blue while grayed out */
+
+.hud-btn:focus-visible {
+  outline: 2px solid #000;
+  outline-offset: 4px;
+  border-radius: 6px;
+}
+
+/* Rocket button at the bottom center */
+.launch-btn {
+  position: absolute;
+  left: 50%;
+  top: 80.7%;
+  transform: translate(-50%, -50%);
+  width: calc(var(--u) * 10.9);
+  height: calc(var(--u) * 3.6);
+  background: #fff;
+  border: max(2px, calc(var(--u) * 0.16)) solid #000;
+  border-radius: calc(var(--u) * 0.7);
+}
+.launch-btn svg { width: calc(var(--u) * 1.8); height: calc(var(--u) * 1.8); }
+
+/* Icon stack on the right */
+.side-icons {
+  position: absolute;
+  /* Inside the map, near the right edge, bottom icon level with the rocket (from the mockup) */
+  left: 86.6%;
+  top: 74.9%;
+  transform: translate(-50%, -50%);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: calc(var(--u) * 1.45);
+}
+.side-btn {
+  width: calc(var(--u) * 2);
+  height: calc(var(--u) * 2);
+  min-width: 20px;
+  min-height: 20px;
+}
+.side-btn--accent:not(:disabled) { color: #7BA7FF; }
+
+/* Fade-in order: rocket first, then the side icons top to bottom */
+.hud.is-visible .launch-btn { transition-delay: 0.5s, 0.5s, 0s; }
+.hud.is-visible .side-btn:nth-child(1) { transition-delay: 0.7s, 0.7s, 0s; }
+.hud.is-visible .side-btn:nth-child(2) { transition-delay: 0.8s, 0.8s, 0s; }
+.hud.is-visible .side-btn:nth-child(3) { transition-delay: 0.9s, 0.9s, 0s; }
+.hud.is-visible .side-btn:nth-child(4) { transition-delay: 1.0s, 1.0s, 0s; }
+
+/* Once the fade-in is done, color changes (gray to black) happen right away */
+.hud.is-ready .hud-btn { transition-delay: 0s !important; }
+.hud-btn { transition-property: opacity, translate, scale, color, border-color; }
+
+/* ---------- Map view ---------- */
+.map-wrap {
+  position: absolute;
+  left: 9.5%;
+  top: 20.8%;
+  width: 80.4%;
+  height: 66.4%;
+  border-radius: calc(var(--u) * 1.4);
+  overflow: hidden;
+  z-index: 1;
+  isolation: isolate;     /* keeps the map's layers below the buttons */
+  background: #e8e8e8;
+  opacity: 0;
+  visibility: hidden;
+  transition: opacity 0.4s ease, visibility 0s linear 0.4s;   /* hiding is quick */
+}
+.map-wrap.is-visible {
+  opacity: 1;
+  visibility: visible;
+  transition: opacity 0.9s ease 0.3s, visibility 0s;
+}
+.map { position: absolute; inset: 0; background: #e8e8e8; }
+
+/* Top-left of the map: Satellite / Solid switch + search */
+.map-controls {
+  position: absolute;
+  top: calc(var(--u) * 1);
+  left: calc(var(--u) * 1);
+  z-index: 1000;
+  display: flex;
+  align-items: stretch;
+  gap: calc(var(--u) * 1.1);
+  font-family: 'Montserrat', system-ui, sans-serif;
+  font-weight: 500;
+  font-size: max(11px, calc(var(--u) * 0.85));
+}
+
+.map-toggle {
+  display: flex;
+  background: #fff;
+  border: max(2px, calc(var(--u) * 0.16)) solid #000;
+  border-radius: calc(var(--u) * 0.7);
+  overflow: hidden;
+}
+.map-toggle button {
+  font-family: 'Montserrat', system-ui, sans-serif;
+  font-weight: 500;
+  font-size: inherit;
+  padding: calc(var(--u) * 0.45) calc(var(--u) * 1);
+  background: #fff;
+  color: #000;
+  border: 0;
+  cursor: pointer;
+}
+.map-toggle button[aria-pressed="true"] { background: #000; color: #fff; }
+
+/* Starting-point pin dropped on the map */
+.start-pin { color: #000; filter: drop-shadow(0 2px 2px rgba(0, 0, 0, 0.35)); }
+.start-pin .pin-bob { width: 100%; height: 100%; }
+.start-pin svg {
+  width: 100%;
+  height: 100%;
+  display: block;
+  transform-origin: 50% 30%;   /* swings from its head, so the pointy bottom moves */
+}
+
+.leaflet-container { font-family: 'Montserrat', system-ui, sans-serif; }
+.leaflet-control-attribution { font-size: 10px; }
+
+@media (prefers-reduced-motion: reduce) {
+  .icon-btn { transition-duration: 0.01s; }
+}
+
+/* ---------- No button animations (except the title screen icons) ----------
+   Globe/map buttons appear, disappear and react instantly. */
+.hud-btn, .hud-btn svg,
+.map-toggle button {
+  transition: none !important;
+  animation: none !important;
+}
+.hud-btn { translate: none !important; }
+
+/* Roads + labels on the satellite view: hidden while zooming, faded back in when sharp */
+.overlay-layer { transition: opacity 0.25s ease; }
+.is-zooming .overlay-layer { opacity: 0 !important; transition: none; }
+
+/* Search Locations bar */
+.map-search {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: calc(var(--u) * 0.6);
+  width: calc(var(--u) * 15);
+  padding: 0 calc(var(--u) * 1);
+  background: #000;
+  color: #fff;
+  border: max(2px, calc(var(--u) * 0.16)) solid #000;
+  border-radius: calc(var(--u) * 0.7);
+}
+.map-search svg {
+  flex: none;
+  width: calc(var(--u) * 1.15);
+  height: calc(var(--u) * 1.15);
+  min-width: 14px;
+  min-height: 14px;
+}
+.map-search input {
+  flex: 1;
+  min-width: 0;
+  background: none;
+  border: 0;
+  outline: none;
+  color: #fff;
+  font: inherit;
+  text-align: left;
+  padding: calc(var(--u) * 0.45) 0;
+}
+.map-search input::placeholder { color: #8a8a8a; opacity: 1; }
+
+/* Suggestions under the search bar */
+.map-search-results {
+  position: absolute;
+  top: calc(100% + calc(var(--u) * 0.4));
+  left: calc(max(2px, calc(var(--u) * 0.16)) * -1);
+  right: calc(max(2px, calc(var(--u) * 0.16)) * -1);
+  list-style: none;
+  background: #000;
+  color: #fff;
+  border-radius: calc(var(--u) * 0.7);
+  overflow: hidden;
+}
+.map-search-results li {
+  padding: calc(var(--u) * 0.55) calc(var(--u) * 1);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  cursor: pointer;
+}
+.map-search-results li + li { border-top: 1px solid #2a2a2a; }
+.map-search-results li[aria-selected="true"],
+.map-search-results li:hover { background: #262626; }
+.map-search-results li.is-message { color: #9a9a9a; cursor: default; background: none; }
+
+/* ---------- Launch screen: rocket, then the connect code ---------- */
+.launch-screen {
+  position: absolute;
+  inset: 0;
+  z-index: 3;
+  visibility: hidden;
+  pointer-events: none;
+}
+.launch-screen.is-active { visibility: visible; }
+/* Players who joined with a code see the same GEOBOUNCE box the host's video ends on */
+.launch-screen.is-joined { background: #fefefe url('assets/lobby.jpg') center / cover no-repeat; }
+.launch-screen.is-leaving { opacity: 0; transition: opacity 0.4s ease; }
+
+/* Final resting spot of the rocket (center of the box); main.js animates it in from the button */
+.launch-rocket {
+  position: absolute;
+  left: 50%;
+  top: 48.8%;
+  width: calc(var(--u) * 12.9);
+  height: calc(var(--u) * 12.9);
+  margin: calc(var(--u) * -6.45) 0 0 calc(var(--u) * -6.45);
+  color: #000;
+  opacity: 0;
+  will-change: transform;
+}
+.launch-rocket svg { width: 100%; height: 100%; display: block; }
+
+/* The code: thin, evenly spaced characters */
+.launch-code {
+  position: absolute;
+  left: 50%;
+  top: 50.5%;
+  transform: translate(-50%, -50%);
+  display: flex;
+  font-family: 'Montserrat', system-ui, sans-serif;
+  font-weight: 200;
+  font-size: calc(var(--u) * 9.5);
+  line-height: 1;
+  color: #000;
+  white-space: nowrap;
+  opacity: 0;
+  will-change: transform;
+  user-select: text;
+}
+.launch-code span {
+  width: calc(var(--u) * 11.35);
+  text-align: center;
+}
+
+/* Copy + close, top-right of the code */
+.launch-actions {
+  position: absolute;
+  right: calc(100% - 79.8% - var(--u) * 0.95);   /* the x sits at 79.8% like the mockup */
+  top: 34.8%;
+  transform: translateY(-50%);
+  display: flex;
+  align-items: center;
+  gap: calc(var(--u) * 2.8);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.45s ease;
+}
+.launch-actions.is-visible { opacity: 1; pointer-events: auto; }
+.launch-action {
+  width: calc(var(--u) * 1.9);
+  height: calc(var(--u) * 1.9);
+  min-width: 18px;
+  min-height: 18px;
+  display: grid;
+  place-items: center;
+  background: none;
+  border: 0;
+  color: #000;
+  cursor: pointer;
+}
+.launch-action svg { width: 100%; height: 100%; display: block; grid-area: 1 / 1; }
+
+/* Copy -> tick: the copy icon shrinks away while the tick fades in and draws itself */
+.launch-action .icon-copy,
+.launch-action .icon-copied {
+  transition: opacity 0.25s ease, transform 0.35s cubic-bezier(0.34, 1.4, 0.64, 1);
+}
+.launch-action .icon-copied { opacity: 0; transform: scale(0.6); }
+.launch-action .icon-copied path {
+  stroke-dasharray: 1;
+  stroke-dashoffset: 1;
+  transition: stroke-dashoffset 0.35s ease 0.05s;
+}
+.launch-action.is-copied .icon-copy { opacity: 0; transform: scale(0.6); }
+.launch-action.is-copied .icon-copied { opacity: 1; transform: scale(1); }
+.launch-action.is-copied .icon-copied path { stroke-dashoffset: 0; }
+.launch-action:focus-visible { outline: 2px solid #000; outline-offset: 4px; border-radius: 4px; }
+
+/* "Where am I": blue dot + accuracy circle */
+.me-dot {
+  background: #4a86f7;
+  border: 3px solid #fff;
+  border-radius: 50%;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.35);
+}
+.me-accuracy { fill: #4a86f7; fill-opacity: 0.12; stroke: #4a86f7; stroke-opacity: 0.35; stroke-width: 1; }
+
+/* Short messages over the map ("Finding you…" etc.) */
+.map-toast {
+  position: absolute;
+  left: 50.37%;   /* the screen's center (the map itself sits slightly off-center), so it lines up with the rocket */
+  bottom: calc(var(--u) * 5.6);
+  transform: translateX(-50%);
+  z-index: 1000;
+  max-width: 80%;
+  padding: calc(var(--u) * 0.5) calc(var(--u) * 1.1);
+  background: #fff;   /* inverted: white with black text */
+  color: #000;
+  border: max(2px, calc(var(--u) * 0.16)) solid #000;
+  border-radius: calc(var(--u) * 0.7);
+  font-family: 'Montserrat', system-ui, sans-serif;
+  font-weight: 500;
+  font-size: max(11px, calc(var(--u) * 0.8));
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.25s ease;
+}
+.map-toast.is-visible { opacity: 1; }
+
+/* ---------- Tip over the loading part of the Starting Game video ---------- */
+.video-tip {
+  position: absolute;
+  left: 50%;
+  top: 66%;
+  transform: translateX(-50%);
+  z-index: 1;
+  width: 76%;
+  text-align: center;
+  color: #000;
+  font-family: 'Montserrat', system-ui, sans-serif;
+  font-weight: 500;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.5s ease;
+}
+.video-tip.is-visible { opacity: 1; }
+.video-tip-label {
+  display: inline-flex;
+  align-items: center;
+  gap: calc(var(--u) * 0.35);
+  font-size: max(12px, calc(var(--u) * 1.25));
+}
+.video-tip-label svg { width: 1.05em; height: 1.05em; }
+.video-tip-label.is-empty span { display: none; }
+.video-tip p {
+  margin-top: calc(var(--u) * 0.35);
+  font-size: max(10px, calc(var(--u) * 0.95));
+  line-height: 1.4;
+}
+
+/* ---------- Lobby (on the code screen) ---------- */
+.lobby-status {
+  margin-right: calc(var(--u) * 0.2);
+  font-family: 'Montserrat', system-ui, sans-serif;
+  font-weight: 500;
+  font-size: max(10px, calc(var(--u) * 1.05));
+  color: #000;
+  white-space: nowrap;
+}
+
+.lobby-btn {
+  position: absolute;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  font-family: 'Montserrat', system-ui, sans-serif;
+  border-radius: 999px;
+  cursor: pointer;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.45s ease, background-color 0.2s ease;
+}
+.launch-screen.is-lobby .lobby-btn { opacity: 1; pointer-events: auto; }
+.launch-screen.is-lobby .lobby-btn.is-hidden { opacity: 0; pointer-events: none; }
+
+.lobby-start {
+  top: 72%;
+  width: calc(var(--u) * 20.3);
+  height: calc(var(--u) * 3.6);
+  background: #4a7ff7;
+  color: #fff;
+  border: 0;
+  font-weight: 600;
+  font-size: max(12px, calc(var(--u) * 1.4));
+}
+.lobby-start:disabled { background: #b7c9f6; cursor: default; }
+
+.lobby-return {
+  top: 78.8%;
+  width: calc(var(--u) * 16.3);
+  height: calc(var(--u) * 2.6);
+  background: #fff;
+  color: #000;
+  border: max(1.5px, calc(var(--u) * 0.13)) solid #000;
+  font-weight: 500;
+  font-size: max(10px, calc(var(--u) * 1.1));
+}
+
+.lobby-btn:focus-visible { outline: 2px solid #000; outline-offset: 3px; }
+
+/* ---------- Join screen ---------- */
+.join-screen {
+  position: absolute;
+  inset: 0;
+  z-index: 4;
+  background: #fefefe;
+  opacity: 0;
+  visibility: hidden;
+  transition: opacity 0.4s ease, visibility 0s linear 0.4s;
+}
+.join-screen.is-visible { opacity: 1; visibility: visible; transition: opacity 0.4s ease, visibility 0s; }
+
+.join-box {
+  position: absolute;
+  left: 6.67%;
+  top: 9.26%;
+  width: 86.67%;
+  height: 81.48%;
+  border: max(1px, calc(var(--u) * 0.11)) solid #c4c4c4;
+  border-radius: calc(var(--u) * 0.7);
+}
+
+.join-label {
+  position: absolute;
+  left: 50%;
+  top: 29.6%;
+  transform: translate(-50%, -50%);
+  display: flex;
+  align-items: center;
+  gap: calc(var(--u) * 1.1);
+  font-family: 'Montserrat', system-ui, sans-serif;
+  font-weight: 500;
+  font-size: max(13px, calc(var(--u) * 1.6));
+  color: #000;
+  white-space: nowrap;
+}
+.join-label svg { width: calc(var(--u) * 2.1); height: calc(var(--u) * 2.1); }
+
+.join-slots {
+  position: absolute;
+  left: 50%;
+  top: 46.5%;
+  transform: translate(-50%, -50%);
+  display: flex;
+  gap: calc(var(--u) * 2.52);
+}
+.join-slot {
+  width: calc(var(--u) * 7.39);
+  height: calc(var(--u) * 11.07);
+  border: max(1.5px, calc(var(--u) * 0.17)) solid #8a8a8a;
+  border-radius: calc(var(--u) * 1.57);
+  display: grid;
+  place-items: center;
+  font-family: 'Montserrat', system-ui, sans-serif;
+  font-weight: 200;
+  font-size: calc(var(--u) * 6.4);
+  line-height: 1;
+  color: #000;
+  transition: border-color 0.15s ease;
+}
+.join-slot.is-current { border-color: #000; }
+
+/* The real text box sits invisibly on top of the slots, so clicking anywhere on them types */
+.join-input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  opacity: 0;
+  border: 0;
+  font-size: 16px;
+  cursor: text;
+  caret-color: transparent;
+}
+
+.join-message {
+  position: absolute;
+  left: 50%;
+  top: 61%;
+  transform: translateX(-50%);
+  font-family: 'Montserrat', system-ui, sans-serif;
+  font-weight: 500;
+  font-size: max(11px, calc(var(--u) * 1.05));
+  color: #d33;
+  white-space: nowrap;
+}
+.join-message.is-info { color: #6b6b6b; }
+
+.join-return {
+  position: absolute;
+  left: 50%;
+  top: 70.8%;
+  transform: translate(-50%, -50%);
+  width: calc(var(--u) * 16.3);
+  height: calc(var(--u) * 2.6);
+  background: #fff;
+  color: #000;
+  border: max(1.5px, calc(var(--u) * 0.13)) solid #000;
+  border-radius: 999px;
+  font-family: 'Montserrat', system-ui, sans-serif;
+  font-weight: 500;
+  font-size: max(10px, calc(var(--u) * 1.1));
+  cursor: pointer;
+}
+.name-return { top: 70.8%; }
+.join-return:focus-visible { outline: 2px solid #000; outline-offset: 3px; }
+
+/* ---------- Room screen (players who joined with a code) ---------- */
+.room-screen {
+  position: absolute;
+  inset: 0;
+  z-index: 4;
+  background: #fefefe;
+  opacity: 0;
+  visibility: hidden;
+  transition: opacity 0.4s ease, visibility 0s linear 0.4s;
+  font-family: 'Montserrat', system-ui, sans-serif;
+  font-weight: 500;
+  color: #000;
+}
+.room-screen.is-visible { opacity: 1; visibility: visible; transition: opacity 0.4s ease, visibility 0s; }
+
+.room-header {
+  position: absolute;
+  left: 13.2%;
+  top: 21.5%;
+  transform: translateY(-50%);
+  display: flex;
+  align-items: center;
+  gap: calc(var(--u) * 1.3);
+  font-size: max(12px, calc(var(--u) * 1.68));
+  white-space: nowrap;
+}
+.room-header svg { width: calc(var(--u) * 2.1); height: calc(var(--u) * 2.1); }
+
+/* Player list: scrolls if there are lots of players */
+.room-list {
+  position: absolute;
+  left: 13.2%;
+  right: 13.33%;
+  top: 28.4%;
+  bottom: 27%;
+  list-style: none;
+  overflow-y: auto;
+  scrollbar-width: thin;
+}
+.room-list li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: calc(var(--u) * 2);
+  height: calc(var(--u) * 3.3);
+}
+.room-name {
+  font-size: max(14px, calc(var(--u) * 2.06));
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.room-name .room-you { color: #8a8a8a; font-size: 0.6em; margin-left: 0.6em; }
+.room-name .room-ready-tag { color: #4a7ff7; font-size: 0.6em; margin-left: 0.6em; }
+.room-ping {
+  display: flex;
+  align-items: center;
+  gap: calc(var(--u) * 0.8);
+  font-size: max(10px, calc(var(--u) * 1.31));
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+  transition: color 0.6s ease;
+}
+.room-ping svg { width: 1.15em; height: 1.15em; }
+
+.room-leave,
+.room-ready {
+  position: absolute;
+  top: 78.5%;
+  transform: translateY(-50%);
+  height: calc(var(--u) * 3.44);
+  border-radius: 999px;
+  font-family: inherit;
+  cursor: pointer;
+}
+
+/* Leave: hold it down, a line runs around the border, then you leave */
+.room-leave {
+  left: 13.2%;
+  width: calc(var(--u) * 21.4);
+  background: #fff;
+  color: #000;
+  border: max(1.5px, calc(var(--u) * 0.16)) solid #000;
+  font-weight: 400;
+  font-size: max(11px, calc(var(--u) * 1.4));
+  user-select: none;
+  touch-action: none;
+}
+/* Rings drawn just outside a pill button (Leave hold progress, Ready tick ring) */
+.pill-ring {
+  position: absolute;
+  left: calc(var(--ring-gap) * -1 - var(--ring-w) / 2);
+  top: calc(var(--ring-gap) * -1 - var(--ring-w) / 2);
+  width: calc(100% + var(--ring-gap) * 2 + var(--ring-w));
+  height: calc(100% + var(--ring-gap) * 2 + var(--ring-w));
+  overflow: visible;
+  pointer-events: none;
+}
+.room-leave, .room-ready { --ring-gap: max(3px, calc(var(--u) * 0.32)); --ring-w: 2.5px; }
+.pill-ring path {
+  fill: none;
+  stroke-width: var(--ring-w);
+  stroke-linecap: round;
+  stroke-dasharray: 1;
+  stroke-dashoffset: 1;
+  opacity: 0;   /* an empty line still shows its round end as a dot, so hide it until it draws */
+}
+.leave-ring path { stroke: #e5486a; }
+
+/* Ready: blue "Ready?" -> text fades out, a tick draws itself while a ring draws around the button */
+.room-ready {
+  right: 13.33%;
+  width: calc(var(--u) * 26.7);
+  background: #4a7ff7;
+  color: #fff;
+  border: 0;
+  font-weight: 600;
+  font-size: max(13px, calc(var(--u) * 1.7));
+  display: grid;
+  place-items: center;
+  transition: background-color 0.25s ease;
+}
+.room-ready .ready-label { grid-area: 1 / 1; transition: opacity 0.15s ease 0.2s; }
+.room-ready .ready-tick {
+  grid-area: 1 / 1;
+  width: calc(var(--u) * 2.3);
+  height: calc(var(--u) * 2.3);
+}
+.ready-tick path,
+.ready-ring path {
+  stroke-dasharray: 1;
+  stroke-dashoffset: 1;
+  opacity: 0;   /* hidden while empty (otherwise the round line end shows as a dot) */
+  transition: stroke-dashoffset 0.3s cubic-bezier(0.4, 0, 1, 1), opacity 0s linear 0.3s;   /* quick wind-back, then hide */
+}
+.ready-ring path { stroke: #4a7ff7; }
+
+.room-ready[aria-pressed="true"] .ready-label { opacity: 0; transition: opacity 0.12s ease; }
+.room-ready[aria-pressed="true"] .ready-tick path,
+.room-ready[aria-pressed="true"] .ready-ring path {
+  stroke-dashoffset: 0;
+  opacity: 1;
+  transition: stroke-dashoffset 1s cubic-bezier(0.45, 0, 0.25, 1) 0.1s, opacity 0s linear 0.1s;   /* slow, smooth draw */
+}
+
+/* When you're the host here, this button is Start Game instead (no tick or ring) */
+.room-ready.is-start .ready-tick,
+.room-ready.is-start .ready-ring { display: none; }
+.room-ready.is-start .ready-label { opacity: 1; }
+.room-ready.is-start:disabled { background: #b7c9f6; }
+.room-ready:disabled { cursor: default; }
+.room-leave:focus-visible, .room-ready:focus-visible { outline: 2px solid #000; outline-offset: 3px; }
+
+/* ---------- Name screen ---------- */
+.name-screen {
+  position: absolute;
+  inset: 0;
+  z-index: 5;
+  margin: 0;
+  background: #fefefe;
+  opacity: 0;
+  visibility: hidden;
+  transition: opacity 0.35s ease, visibility 0s linear 0.35s;
+}
+.name-screen.is-visible { opacity: 1; visibility: visible; transition: opacity 0.35s ease, visibility 0s; }
+
+.name-input {
+  position: absolute;
+  left: 50%;
+  top: 45%;
+  transform: translate(-50%, -50%);
+  width: calc(var(--u) * 36);
+  height: calc(var(--u) * 6);
+  border: max(1.5px, calc(var(--u) * 0.17)) solid #8a8a8a;
+  border-radius: calc(var(--u) * 1.4);
+  background: #fff;
+  text-align: center;
+  font-family: 'Montserrat', system-ui, sans-serif;
+  font-weight: 500;
+  font-size: max(16px, calc(var(--u) * 2.3));
+  color: #000;
+  outline: none;
+  transition: border-color 0.15s ease;
+}
+.name-input:focus { border-color: #000; }
+.name-input::placeholder { color: #b0b0b0; }
+
+.name-message { top: 53.5%; }
+
+.name-continue {
+  position: absolute;
+  left: 50%;
+  top: 63.5%;
+  transform: translate(-50%, -50%);
+  width: calc(var(--u) * 20.3);
+  height: calc(var(--u) * 3.6);
+  background: #4a7ff7;
+  color: #fff;
+  border: 0;
+  border-radius: 999px;
+  font-family: 'Montserrat', system-ui, sans-serif;
+  font-weight: 600;
+  font-size: max(12px, calc(var(--u) * 1.4));
+  cursor: pointer;
+}
+.name-continue:focus-visible { outline: 2px solid #000; outline-offset: 3px; }
+
+/* ---------- Edit your name on the room screen ---------- */
+.room-edit {
+  flex: none;
+  font-size: inherit;   /* buttons don't pick up the name's size on their own */
+  margin-left: 0.95em;
+  width: 0.78em;
+  height: 0.78em;
+  padding: 0;
+  background: none;
+  border: 0;
+  color: #000;
+  cursor: pointer;
+  vertical-align: -0.05em;
+}
+.room-edit svg { width: 100%; height: 100%; display: block; }
+.room-name-input {
+  font: inherit;
+  color: inherit;
+  width: 14em;
+  max-width: 100%;
+  padding: 0 0.2em;
+  border: 0;
+  border-bottom: max(1.5px, calc(var(--u) * 0.15)) solid #000;
+  background: transparent;
+  outline: none;
+}
+
+/* Tiny version number, bottom center (readable on both the dark and the white screens) */
+.version {
+  position: fixed;
+  left: 50%;
+  bottom: 6px;
+  transform: translateX(-50%);
+  z-index: 20;
+  font-family: 'Montserrat', system-ui, sans-serif;
+  font-weight: 500;
+  font-size: 10px;
+  letter-spacing: 0.04em;
+  color: #fff;
+  mix-blend-mode: difference;
+  opacity: 0.45;
+  pointer-events: none;
+  user-select: none;
+}
+
+/* Shown only if the browser blocked the intro's sound */
+.sound-hint {
+  position: fixed;
+  left: 50%;
+  bottom: 22px;
+  transform: translateX(-50%);
+  z-index: 20;
+  font-family: 'Montserrat', system-ui, sans-serif;
+  font-weight: 500;
+  font-size: 11px;
+  color: #fff;
+  mix-blend-mode: difference;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.4s ease;
+}
+.sound-hint.is-visible { opacity: 0.6; }
+
+/* ---------- Host's Player List (left side of the code screen) ---------- */
+.host-panel {
+  position: absolute;
+  left: 8.59%;
+  top: 13.2%;
+  width: 32.9%;
+  height: 74.1%;
+  padding: calc(var(--u) * 2.4) calc(var(--u) * 1.6);
+  background: rgba(255, 255, 255, 0.72);
+  border: max(1px, calc(var(--u) * 0.13)) solid #dedede;
+  border-radius: calc(var(--u) * 1.6);
+  font-family: 'Montserrat', system-ui, sans-serif;
+  font-weight: 500;
+  color: #000;
+  display: flex;
+  flex-direction: column;
+  gap: calc(var(--u) * 1.2);
+  opacity: 0;
+  visibility: hidden;
+  transform: translateX(calc(-100% - var(--u) * 3));
+  transition:
+    transform 0.7s cubic-bezier(0.65, 0, 0.35, 1),
+    opacity 0.7s cubic-bezier(0.65, 0, 0.35, 1),
+    visibility 0s linear 0.7s;
+  z-index: 2;
+}
+.launch-screen.has-panel .host-panel {
+  pointer-events: auto;   /* the code screen itself ignores clicks, the panel doesn't */
+  opacity: 1;
+  visibility: visible;
+  transform: none;
+  transition:
+    transform 0.7s cubic-bezier(0.65, 0, 0.35, 1),
+    opacity 0.7s cubic-bezier(0.65, 0, 0.35, 1),
+    visibility 0s;
+}
+.launch-screen.has-panel.panel-closed .host-panel {
+  pointer-events: none;
+  opacity: 0;
+  visibility: hidden;
+  transform: translateX(calc(-100% - var(--u) * 3));
+  transition:
+    transform 0.7s cubic-bezier(0.65, 0, 0.35, 1),
+    opacity 0.7s cubic-bezier(0.65, 0, 0.35, 1),
+    visibility 0s linear 0.7s;
+}
+.host-panel-title { padding-left: calc(var(--u) * 0.9); font-size: max(11px, calc(var(--u) * 1.3)); }
+
+.host-list {
+  list-style: none;
+  overflow-y: auto;
+  scrollbar-width: thin;
+  display: flex;
+  flex-direction: column;
+  gap: calc(var(--u) * 0.15);
+  margin: 0 calc(var(--u) * -0.2);
+  padding: 0 calc(var(--u) * 0.2);
+}
+.host-row {
+  padding: calc(var(--u) * 0.35) calc(var(--u) * 1.3);
+  border: max(1px, calc(var(--u) * 0.11)) solid transparent;
+  border-radius: calc(var(--u) * 1);
+  cursor: pointer;
+}
+.host-row.is-me { cursor: default; }
+.host-row.is-open { border-color: #dedede; background: #fff; padding-top: calc(var(--u) * 1); padding-bottom: calc(var(--u) * 1); }
+.host-row-top { display: flex; align-items: center; justify-content: space-between; gap: calc(var(--u) * 1); }
+.host-row-name {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  font-size: max(12px, calc(var(--u) * 1.5));
+  white-space: nowrap;
+}
+.host-row-name > span { overflow: hidden; text-overflow: ellipsis; }
+.host-row .room-ping { font-size: max(9px, calc(var(--u) * 1.0)); }
+.host-row .room-edit { margin-left: 0.9em; }
+
+.host-row-actions { display: none; flex-wrap: wrap; gap: calc(var(--u) * 0.55); margin-top: calc(var(--u) * 0.8); }
+.host-row.is-open .host-row-actions { display: flex; }
+.host-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4em;
+  padding: calc(var(--u) * 0.22) calc(var(--u) * 0.5);
+  background: #000;
+  color: #fff;
+  border: 0;
+  border-radius: calc(var(--u) * 0.45);
+  font-family: inherit;
+  font-weight: 600;
+  font-size: max(9px, calc(var(--u) * 0.95));
+  cursor: pointer;
+  white-space: nowrap;
+}
+.host-pill svg { width: 1em; height: 1em; }
+
+/* Small arrow that hides/shows the panel */
+.host-panel-toggle {
+  position: absolute;
+  left: 43.7%;
+  top: 22.4%;
+  transform: translate(-50%, -50%);
+  transition: left 0.7s cubic-bezier(0.65, 0, 0.35, 1);   /* the arrow travels with the panel, same ease-in-out */
+  width: calc(var(--u) * 1.6);
+  height: calc(var(--u) * 1.6);
+  min-width: 14px;
+  min-height: 14px;
+  padding: 0;
+  display: none;
+  place-items: center;
+  background: none;
+  border: 0;
+  color: #000;
+  cursor: pointer;
+  z-index: 2;
+}
+.launch-screen.has-panel .host-panel-toggle { display: grid; pointer-events: auto; }
+.launch-screen.panel-closed .host-panel-toggle { left: 8.6%; }
+.host-panel-toggle svg { width: 60%; height: 60%; transition: transform 0.7s cubic-bezier(0.65, 0, 0.35, 1); }
+.launch-screen.panel-closed .host-panel-toggle svg { transform: rotate(180deg); }
+
+/* Hovering the arrow while the list is hidden: "Show Leaderboard" slides out beside it */
+.host-panel-label {
+  position: absolute;
+  left: calc(100% + var(--u) * 1.4);
+  top: 50%;
+  transform: translate(calc(var(--u) * -0.8), -50%);
+  font-family: 'Montserrat', system-ui, sans-serif;
+  font-weight: 500;
+  font-size: max(11px, calc(var(--u) * 1.3));
+  color: #000;
+  white-space: nowrap;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.25s ease, transform 0.35s cubic-bezier(0.22, 1, 0.36, 1);
+}
+.launch-screen.panel-settled .host-panel-toggle:hover .host-panel-label,
+.launch-screen.panel-settled .host-panel-toggle:focus-visible .host-panel-label {
+  opacity: 1;
+  transform: translate(0, -50%);
+}
