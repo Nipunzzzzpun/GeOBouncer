@@ -1247,6 +1247,19 @@ body {
   isolation: isolate;
 }
 .game-view.is-dragging { cursor: grabbing; }
+/* Real street view (Mapillary). Sits over the satellite stand-in when there's a photo. */
+.game-street {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  visibility: hidden;
+  background: #d9d9d9;
+}
+.game-street.is-on { visibility: visible; }
+.game-view.is-street { cursor: default; }
+/* Keep only the photo credit from the viewer's own buttons */
+.game-street .mapillary-attribution-container { font-size: 10px; }
+
 /* A square bigger than the view's diagonal, so turning it never shows a corner */
 .game-view-rot {
   position: absolute;
@@ -1334,6 +1347,8 @@ body {
   font-weight: 600;
   font-size: max(9px, calc(var(--u) * 0.78));
   color: #333;
+  text-align: center;
+  line-height: 1.25;
   text-shadow: 0 0 3px #fff, 0 0 3px #fff, 0 0 2px #fff;
 }
 .game-pin-label::before { display: none; }
@@ -1408,10 +1423,11 @@ body {
   font-size: max(12px, calc(var(--u) * 1.6));
 }
 .game-board-name b { font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.game-board-row.is-runner .game-board-name b { color: #4a7ff7; }
-.game-board-mark { flex: none; width: calc(var(--u) * 1.2); height: calc(var(--u) * 1.2); min-width: 10px; min-height: 10px; color: #4fae2c; }
-.game-board-mark.is-waiting { color: #b5b5b5; }
-.game-board-score { flex: none; font-size: max(9px, calc(var(--u) * 1)); }
+.game-board-right { flex: none; display: flex; align-items: center; gap: calc(var(--u) * 0.55); }
+.game-board-icon { width: calc(var(--u) * 1.35); height: calc(var(--u) * 1.35); min-width: 12px; min-height: 12px; color: #000; display: block; }
+.game-board-icon svg { width: 100%; height: 100%; display: block; }
+.game-board-tick { width: calc(var(--u) * 1.1); height: calc(var(--u) * 1.1); }
+.game-board-score { flex: none; font-size: max(10px, calc(var(--u) * 1.15)); margin-left: calc(var(--u) * 0.15); }
 .game-board-row.is-gone { opacity: 0.4; }
 .game-board-leave {
   align-self: flex-end;
@@ -1427,64 +1443,55 @@ body {
   cursor: pointer;
 }
 
-/* Joystick: pull it back like a slingshot to aim */
-.game-stick {
-  position: absolute;
-  left: 57.3%;
-  top: 63.1%;
-  width: calc(var(--u) * 9.2);
-  height: calc(var(--u) * 9.2);
-  min-width: 70px;
-  min-height: 70px;
-  box-sizing: border-box;
-  border-radius: 50%;
-  background: rgba(64, 64, 64, 0.62);
-  border: max(1.5px, calc(var(--u) * 0.14)) solid #000;
-  z-index: 4;
-  touch-action: none;
-  cursor: grab;
-  -webkit-user-select: none;
-  user-select: none;
-}
-.game-stick.is-pulling { cursor: grabbing; }
-.game-stick.is-off { opacity: 0.35; cursor: default; }
-.game-stick-knob {
-  position: absolute;
-  left: 50%;
-  top: 50%;
-  width: 35%;
-  height: 35%;
-  margin: -17.5% 0 0 -17.5%;
-  box-sizing: border-box;
-  border-radius: 50%;
-  background: rgba(40, 40, 40, 0.85);
-  border: max(1.5px, calc(var(--u) * 0.14)) solid #000;
-  will-change: transform;
-}
-.game-stick:focus-visible { outline: 2px solid #000; outline-offset: 3px; }
+/* Aiming: drag on the circle map to pull the slingshot back */
+.game-map.can-aim { cursor: grab; }
+.game-map.can-aim.is-pulling { cursor: grabbing; }
 
-/* One tab per runner, when there's more than one */
-.game-tabs {
+/* Whose landing you're looking at: "◀ Nipun's Landing ▶" */
+.game-landing {
   position: absolute;
-  top: calc(var(--u) * 1.1);
-  left: calc(var(--u) * 1.1);
+  left: 6.4%;
+  top: 10.2%;
+  transform: translateY(-50%);
   display: flex;
-  gap: calc(var(--u) * 0.6);
+  align-items: center;
+  gap: calc(var(--u) * 0.9);
   z-index: 3;
-}
-.game-tabs[hidden] { display: none; }
-.game-tab {
-  padding: calc(var(--u) * 0.35) calc(var(--u) * 1);
-  border-radius: 999px;
-  border: 0;
-  background: rgba(255, 255, 255, 0.85);
   color: #000;
-  font-family: inherit;
-  font-weight: 500;
-  font-size: max(10px, calc(var(--u) * 0.95));
-  cursor: pointer;
+  font-size: max(11px, calc(var(--u) * 1.22));
+  text-shadow: 0 0 6px rgba(255, 255, 255, 0.85), 0 0 2px rgba(255, 255, 255, 0.9);
+  white-space: nowrap;
 }
-.game-tab[aria-selected="true"] { background: #000; color: #fff; }
+.game-landing[hidden] { display: none; }
+.game-landing-arrow {
+  width: calc(var(--u) * 1.3);
+  height: calc(var(--u) * 1.3);
+  min-width: 14px;
+  min-height: 14px;
+  padding: calc(var(--u) * 0.2);
+  border: 0;
+  background: none;
+  color: #000;
+  cursor: pointer;
+  filter: drop-shadow(0 0 2px rgba(255, 255, 255, 0.9));
+}
+.game-landing-arrow svg { width: 100%; height: 100%; display: block; }
+.game-landing-arrow[hidden] { display: none; }
+.game-landing-arrow:focus-visible { outline: 2px solid #000; outline-offset: 2px; }
+
+/* Where the game started, on the circle map */
+.game-start-label {
+  background: none;
+  border: 0;
+  box-shadow: none;
+  padding: 0;
+  font-family: 'Montserrat', system-ui, sans-serif;
+  font-weight: 600;
+  font-size: max(9px, calc(var(--u) * 0.78));
+  color: #000;
+  text-shadow: 0 0 3px #fff, 0 0 3px #fff, 0 0 2px #fff;
+}
+.game-start-label::before { display: none; }
 
 /* Countdown */
 .game-timer {

@@ -2,7 +2,7 @@
 //   MAJOR: big releases (1.0.0 = the full game is playable)
 //   MINOR: new features
 //   PATCH: fixes and small changes (goes up on every "Push")
-const GAME_VERSION = '0.3.2';
+const GAME_VERSION = '0.4.3';
 document.getElementById('version').textContent = `v${GAME_VERSION}`;
 
 const video = document.getElementById('intro');

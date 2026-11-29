@@ -10,6 +10,9 @@
   const BLUE = '#4a7ff7';
   const GRAY = '#8d8d8d';
   const HOLD_MS = 900;
+  // Mapillary street view. This "client token" is meant to be public (it only allows reading photos).
+  const MAPILLARY_TOKEN = 'MLY|29216598141334149|fb983e39e93138bc2c3e301b4e396853';
+  const GRAPH = 'https://graph.mapillary.com';
 
   const $ = (id) => document.getElementById(id);
   const screen = $('game-screen');
@@ -17,13 +20,14 @@
   const viewRot = $('game-view-rot');
   const viewWait = $('game-view-wait');
   const viewWaitText = $('game-view-wait-text');
-  const tabs = $('game-tabs');
+  const landing = $('game-landing');
+  const landingName = $('game-landing-name');
+  const landingPrev = $('game-landing-prev');
+  const landingNext = $('game-landing-next');
   const timerEl = $('game-timer');
   const compass = $('game-compass');
   const needle = $('game-needle');
   const mapEl = $('game-map');
-  const stick = $('game-stick');
-  const knob = $('game-stick-knob');
   const listBtn = $('game-list-btn');
   const board = $('game-board');
   const boardRound = $('game-board-round');
@@ -39,7 +43,7 @@
   const overWait = $('game-over-wait');
   const overLeave = $('game-over-leave');
   const overAgain = $('game-over-again');
-  const focusables = [compass, stick, listBtn, okBtn, redoBtn];
+  const focusables = [compass, listBtn, okBtn, redoBtn];
 
   // ---------- Geography ----------
   const rad = (d) => (d * Math.PI) / 180;
@@ -62,6 +66,16 @@
     const y = A * Math.cos(la1) * Math.sin(ln1) + B * Math.cos(la2) * Math.sin(ln2);
     const z = A * Math.sin(la1) + B * Math.sin(la2);
     return { lat: deg(Math.atan2(z, Math.sqrt(x * x + y * y))), lng: deg(Math.atan2(y, x)) };
+  }
+  // Point `km` away from p, heading `bearing` degrees (0 = north, 90 = east)
+  function destination(p, bearing, km) {
+    const d = km / 6371;
+    const b = rad(bearing);
+    const lat1 = rad(p.lat);
+    const lng1 = rad(p.lng);
+    const lat2 = Math.asin(Math.sin(lat1) * Math.cos(d) + Math.cos(lat1) * Math.sin(d) * Math.cos(b));
+    const lng2 = lng1 + Math.atan2(Math.sin(b) * Math.sin(d) * Math.cos(lat1), Math.cos(d) - Math.sin(lat1) * Math.sin(lat2));
+    return { lat: deg(lat2), lng: deg(lng2) };
   }
   // Same spot, with the longitude moved next to `ref` so lines don't wrap the long way round
   function near(p, ref) {
@@ -131,6 +145,7 @@
     needle.style.transform = `rotate(${-heading - 45}deg)`;   // the needle in the icon points north-east
   }
   function showSpot(spot, key) {
+    if (streetOn) { setStreetOn(false); streetImage = null; }
     compass.hidden = !spot;
     if (!spot) { viewSpot = null; return; }
     if (!sameSpot(viewSpot, spot)) {
@@ -148,12 +163,173 @@
     viewWait.classList.toggle('is-visible', Boolean(text));
   }
 
+  // ---------- Real street view (Mapillary) ----------
+  const streetEl = $('game-street');
+  let street = null;          // the viewer (made the first time it's needed)
+  let streetOn = false;
+  let streetImage = null;
+  let streetFailed = false;
+
+  function ensureStreet() {
+    if (street || streetFailed) return street;
+    if (!window.mapillary || !MAPILLARY_TOKEN) {
+      console.warn('[Geobouncer] Street view viewer is missing (assets/street.js did not load)');
+      streetFailed = true;
+      return null;
+    }
+    try {
+      street = new window.mapillary.Viewer({
+        accessToken: MAPILLARY_TOKEN,
+        container: streetEl,
+        // Just the photo: no arrows to walk around, no map, no keyboard moves
+        component: {
+          cover: false, direction: false, sequence: false, spatial: false, keyboard: false,
+          bearing: false, zoom: false, cache: true, attribution: true, image: true, pointer: true,
+        },
+      });
+      street.on('bearing', (e) => {
+        if (!streetOn) return;
+        heading = e.bearing;
+        needle.style.transform = `rotate(${-heading - 45}deg)`;
+      });
+    } catch (err) {
+      console.warn('[Geobouncer] Street view could not start:', err && err.message);
+      streetFailed = true;
+      street = null;
+    }
+    return street;
+  }
+
+  // Show a street-view photo. Falls back to the satellite close-up (if we know the spot).
+  const failedImages = new Set();   // photos that wouldn't load: don't keep retrying them
+  function showStreet(imageId, spot, key) {
+    const viewer = ensureStreet();
+    if (!viewer || failedImages.has(imageId)) {
+      if (spot) showSpot(spot, key);
+      else { showSpot(null); setViewWait("Street view couldn't load"); }
+      return;
+    }
+    setStreetOn(true);
+    compass.hidden = false;
+    viewSpot = null;
+    if (imageId === streetImage) return;
+    streetImage = imageId;
+    console.info('[Geobouncer] Opening street view photo', imageId);
+    viewer.resize();
+    viewer.moveTo(imageId).catch((err) => {
+      if (streetImage !== imageId) return;   // already moved on
+      console.warn('[Geobouncer] Street view photo failed to load:', imageId, err && err.message);
+      failedImages.add(imageId);
+      streetImage = null;
+      setStreetOn(false);
+      if (spot) showSpot(spot, key);
+      else setViewWait("Street view couldn't load");
+    });
+  }
+  function setStreetOn(on) {
+    streetOn = on;
+    streetEl.classList.toggle('is-on', on);
+    view.classList.toggle('is-street', on);
+  }
+
+  // Ask Mapillary for the photo closest to a spot (preferring 360° ones).
+  // Mapillary only allows small search boxes (under 0.001 square degrees, about 3.5 km across),
+  // so we try a small box, a bigger one, then the 8 boxes around it (about 10 km across in all).
+  const imageCache = new Map();
+  let apiDownAt = 0;   // when Mapillary last failed to answer; we wait a minute before trying again
+  const apiDown = () => Date.now() - apiDownAt < 60000;
+
+  // half = 0: Mapillary's own "best photo near this point" (closest, recent, 360° preferred)
+  async function searchBox(lat, lng, half) {
+    const where = half
+      ? `bbox=${[lng - half, lat - half, lng + half, lat + half].map((n) => n.toFixed(5)).join(',')}&limit=50`
+      : `lat=${lat.toFixed(6)}&lng=${lng.toFixed(6)}&limit=1`;
+    const url = `${GRAPH}/images?access_token=${encodeURIComponent(MAPILLARY_TOKEN)}&fields=id,is_pano,computed_geometry,geometry&${where}`;
+    const stop = new AbortController();
+    const timer = setTimeout(() => stop.abort(), 8000);   // a stuck search shouldn't eat the turn
+    try {
+      const res = await fetch(url, { signal: stop.signal });
+      if (!res.ok) {
+        const text = await res.text().catch(() => '');
+        console.warn(`[Geobouncer] Mapillary search failed (${res.status}):`, text.slice(0, 300));
+        if (res.status >= 500 || res.status === 401 || res.status === 403) apiDownAt = Date.now();
+        return [];
+      }
+      const data = await res.json();
+      console.info(`[Geobouncer] Mapillary search near ${lat.toFixed(4)},${lng.toFixed(4)}: ${(data.data || []).length} photos`);
+      return (data.data || []).map((im) => {
+        const geo = im.computed_geometry || im.geometry;
+        if (!geo || !geo.coordinates) return null;
+        return { id: im.id, lng: geo.coordinates[0], lat: geo.coordinates[1], pano: Boolean(im.is_pano) };
+      }).filter(Boolean);
+    } catch (err) {
+      console.warn('[Geobouncer] Could not reach Mapillary:', err && (err.name === 'AbortError' ? 'timed out' : err.message));
+      apiDownAt = Date.now();   // can't reach Mapillary at all
+      return [];
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+  function closestPhoto(spot, list) {
+    if (!list.length) return null;
+    list.forEach((im) => { im.km = distKm(spot, im); });
+    // A 360° photo wins unless a normal one is much closer
+    list.sort((a, b2) => (a.km - (a.pano ? 0.5 : 0)) - (b2.km - (b2.pano ? 0.5 : 0)));
+    return list[0];
+  }
+  async function findImageNear(spot) {
+    const key = `${spot.lat.toFixed(3)},${spot.lng.toFixed(3)}`;
+    if (imageCache.has(key)) return imageCache.get(key);
+    if (apiDown()) return null;
+    let found = closestPhoto(spot, await searchBox(spot.lat, spot.lng, 0));
+    if (!found && !apiDown()) found = closestPhoto(spot, await searchBox(spot.lat, spot.lng, 0.005));
+    if (!found && !apiDown()) found = closestPhoto(spot, await searchBox(spot.lat, spot.lng, 0.0155));
+    if (!found && !apiDown()) {
+      const ring = [];
+      for (const dy of [-1, 0, 1]) for (const dx of [-1, 0, 1]) if (dx || dy) ring.push(searchBox(spot.lat + dy * 0.031, spot.lng + dx * 0.031, 0.0155));
+      found = closestPhoto(spot, (await Promise.all(ring)).flat());
+    }
+    if (!apiDown()) imageCache.set(key, found);
+    return found;
+  }
+
+  // Where a runner really lands: the nearest street-view photo to where they aimed. If there's
+  // nothing near (ocean, desert), look back along the shot for the nearest place that has photos.
+  async function findLanding(from, target, budgetMs = 12000) {
+    const total = distKm(from, target);
+    const t0 = Date.now();
+    for (const f of [1, 0.95, 0.9, 0.8, 0.7, 0.55, 0.4, 0.25]) {
+      if (Date.now() - t0 > budgetMs || apiDown()) break;
+      const spot = f === 1 ? target : towards(from, target, total * f);
+      const img = await findImageNear(spot);
+      if (img) return img;
+    }
+    return null;
+  }
+
+  // The runner's own spot before they bounce: their last landing photo, or the nearest photo
+  const lastImageOf = new Map();
+  let lookingFor = null;
+  function showWhereIAm(m) {
+    const known = lastImageOf.get(m.id);
+    if (known) { showStreet(known, m.pos, 'me'); return; }
+    showSpot(m.pos, 'me');   // satellite until a photo turns up
+    const key = `${m.pos.lat},${m.pos.lng}`;
+    if (lookingFor === key) return;
+    lookingFor = key;
+    findImageNear(m.pos).then((img) => {
+      if (lookingFor !== key || !img || !room || room.phase !== 'runner' || !isRunnerId(m.id)) return;
+      lastImageOf.set(m.id, img.id);
+      if (!finding) showStreet(img.id, m.pos, 'me');
+    });
+  }
+
   // Drag sideways to look around, scroll to zoom
   let turnPointer = null;
   let turnX = 0;
   let viewKey = null;
   view.addEventListener('pointerdown', (e) => {
-    if (e.button !== 0 || e.target.closest('.game-compass, .game-tabs') || !viewSpot) return;
+    if (e.button !== 0 || streetOn || e.target.closest('.game-compass, .game-landing') || !viewSpot) return;
     turnPointer = e.pointerId;
     turnX = e.clientX;
     view.setPointerCapture(e.pointerId);
@@ -174,7 +350,7 @@
   view.addEventListener('pointerup', endTurn);
   view.addEventListener('pointercancel', endTurn);
   view.addEventListener('wheel', (e) => {
-    if (!viewSpot) return;
+    if (!viewSpot || streetOn) return;
     e.preventDefault();
     viewZoom = Math.max(13, Math.min(18.5, viewZoom - Math.sign(e.deltaY) * 0.5));
     viewMap.setView([viewSpot.lat, viewSpot.lng], viewZoom, { animate: false });
@@ -182,6 +358,12 @@
 
   // Compass: click to face north again (smoothly)
   compass.addEventListener('click', () => {
+    if (streetOn && street) {
+      street.getCenter().then(([x, y]) => {
+        street.setCenter([(((x - heading / 360) % 1) + 1) % 1, y]);   // 360° photos: spin back to north
+      }).catch(() => {});
+      return;
+    }
     const start = heading > 180 ? heading - 360 : heading;
     const t0 = performance.now();
     const step = (now) => {
@@ -195,30 +377,32 @@
     requestAnimationFrame(step);
   });
 
-  // Several runners: a tab for each one's view
+  // Whose landing you're looking at. With several runners, the arrows flip between them.
   let chosenView = null;
+  let landingIds = [];
   function renderTabs(views) {
-    const show = views.length > 1;
-    tabs.hidden = !show;
-    if (!show) return;
-    tabs.innerHTML = '';
-    views.forEach((v) => {
-      const b = document.createElement('button');
-      b.type = 'button';
-      b.className = 'game-tab';
-      b.setAttribute('role', 'tab');
-      b.setAttribute('aria-selected', String(v.runnerId === chosenView));
-      b.textContent = youOr(v.runnerId, 'You');
-      b.addEventListener('click', () => { chosenView = v.runnerId; render(); });
-      tabs.appendChild(b);
-    });
+    landingIds = views.map((v) => v.runnerId);
+    landing.hidden = views.length === 0;
+    if (!views.length) return;
+    const many = views.length > 1;
+    landingPrev.hidden = !many;
+    landingNext.hidden = !many;
+    landingName.textContent = chosenView === playerId() ? 'Your Landing' : `${nameOf(chosenView)}'s Landing`;
   }
+  function flipLanding(step) {
+    if (landingIds.length < 2) return;
+    const i = landingIds.indexOf(chosenView);
+    chosenView = landingIds[(i + step + landingIds.length) % landingIds.length];
+    render();
+  }
+  landingPrev.addEventListener('click', () => flipLanding(-1));
+  landingNext.addEventListener('click', () => flipLanding(1));
 
   // ---------- Right: the circle map ----------
+  // The circle map can't be zoomed or dragged: it always shows your 1,500 km range
   const map = L.map(mapEl, {
-    zoomControl: false, attributionControl: false, doubleClickZoom: false,
-    boxZoom: false, keyboard: false, zoomSnap: 0, zoomDelta: 0.5, wheelPxPerZoomLevel: 90,
-    inertia: false,
+    zoomControl: false, attributionControl: false, doubleClickZoom: false, dragging: false,
+    scrollWheelZoom: false, touchZoom: false, boxZoom: false, keyboard: false, zoomSnap: 0, inertia: false,
   }).setView([0, 0], 2);
   L.tileLayer(ESRI + 'World_Street_Map/MapServer/tile/{z}/{y}/{x}', { maxZoom: 13 }).addTo(map);
 
@@ -236,12 +420,21 @@
     const metersPerPx = (MAX_KM * 1000 * 1.04) / Math.max(radiusPx, 1);
     return Math.log2((156543.03392 * Math.cos(rad(lat))) / metersPerPx);
   }
+  // Lock the view onto a spot. (Limits are loosened first: changing them while the map is
+  // at another zoom starts an animated zoom that would throw the view off again.)
+  function lockView(spot, zoom) {
+    map.stop();
+    map.setMinZoom(0);
+    map.setMaxZoom(18);
+    map.setView([spot.lat, spot.lng], zoom, { animate: false });
+    map.setMinZoom(zoom);
+    map.setMaxZoom(zoom);
+  }
   function centerOn(spot) {
     center = spot;
     map.invalidateSize();
     fitZoom = zoomForRange(spot.lat);
-    map.setMinZoom(fitZoom - 0.5);
-    map.setView([spot.lat, spot.lng], fitZoom, { animate: false });
+    lockView(spot, fitZoom);
   }
   map.on('zoomend', () => { if (!revealing) drawHistory(); });
 
@@ -252,6 +445,26 @@
     if (label) m.bindTooltip(label, { permanent: true, direction: 'top', offset: [0, -size - 1], className: 'game-pin-label' });
     return m;
   }
+  // Labels for pins that sit on top of each other are merged into one (one name per line)
+  function mergedLabels(items) {
+    const groups = [];
+    for (const it of items) {
+      const p = map.latLngToContainerPoint([it.spot.lat, it.spot.lng]);
+      const g2 = groups.find((g3) => Math.hypot(g3.p.x - p.x, g3.p.y - p.y) < 14);
+      if (g2) g2.labels.push(it.label);
+      else groups.push({ p, spot: it.spot, labels: [it.label] });
+    }
+    return groups;
+  }
+  const escapeHtml = (t) => String(t).replace(/[&<>"']/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]));
+  function labelAt(spot, labels, size, direction = 'top') {
+    L.circleMarker([spot.lat, spot.lng], { radius: 0.1, opacity: 0, fillOpacity: 0, interactive: true })
+      .bindTooltip(labels.map(escapeHtml).join('<br>'), {
+        permanent: true, direction, offset: [0, direction === 'top' ? -size - 1 : size + 1], className: 'game-pin-label',
+      })
+      .addTo(pinLayer);
+  }
+
   function kmLabel(points, km, color) {
     // The distance sits halfway along the arc, turned to follow it
     const i = Math.floor(points.length / 2);
@@ -263,9 +476,10 @@
     const html = `<span style="color:${color};transform:translate(-50%,-50%) rotate(${angle}deg) translateY(-0.9em)">${fmtKm(km)}</span>`;
     return L.marker(points[i], { icon: L.divIcon({ className: 'game-km', html, iconSize: [0, 0] }), interactive: false });
   }
+  // Runners are blue (you too, when you're running), you're red as a tagger, everyone else gray
   function colorFor(id) {
-    if (id === playerId()) return RED;
     if (isRunnerId(id)) return BLUE;
+    if (id === playerId()) return RED;
     return GRAY;
   }
 
@@ -287,11 +501,22 @@
   function drawPins() {
     pinLayer.clearLayers();
     if (!room || !center) return;
+    // Where the game started
+    if (room.startPos) {
+      const s = near(room.startPos, center);
+      L.circleMarker([s.lat, s.lng], { radius: 6, color: '#000', weight: 2.5, fill: true, fillColor: '#fff', fillOpacity: 1, interactive: true })
+        .bindTooltip('Start', { permanent: true, direction: 'bottom', offset: [0, 7], className: 'game-start-label' })
+        .addTo(pinLayer);
+    }
     const mine = playerId();
+    const labelled = [];
     room.players.forEach((p, i) => {
       if (!p.pos || !p.connected || p.id === mine) return;   // your own pin is drawn with the aim
-      pin(near(p.pos, center), isRunnerId(p.id) ? BLUE : GRAY, 6, displayName(p, i)).addTo(pinLayer);
+      const spot = near(p.pos, center);
+      pin(spot, isRunnerId(p.id) ? BLUE : GRAY, 6).addTo(pinLayer);
+      labelled.push({ spot, label: displayName(p, i) });
     });
+    mergedLabels(labelled).forEach((g2) => labelAt(g2.spot, g2.labels, 6));
   }
 
   // ---------- Aiming ----------
@@ -308,119 +533,84 @@
     return false;
   }
 
+  // Your slingshot: the solid line + filled circle is what you pulled back,
+  // the dashed curve + ring is where you'll land (with the distance).
   function drawAim() {
     aimLayer.clearLayers();
     const m = me();
     if (!m || !m.pos || !center) return;
     const from = near(m.pos, center);
+    const color = colorFor(m.id);
     if (aim) {
-      L.polyline([[from.lat, from.lng], [aim.lat, aim.lng]], { color: RED, weight: 3, opacity: 1, interactive: false }).addTo(aimLayer);
-      L.circleMarker([aim.lat, aim.lng], { radius: 5, color: '#fff', weight: 2, fillColor: RED, fillOpacity: 1, interactive: false }).addTo(aimLayer);
+      const pts = arcPoints(from, aim);
+      L.polyline(pts, { color, weight: 2.6, opacity: 0.95, dashArray: '6 7', lineCap: 'round', interactive: false }).addTo(aimLayer);
+      L.circleMarker(pts[pts.length - 1], { radius: 4.5, color, weight: 2.4, fill: true, fillColor: '#fff', fillOpacity: 1, interactive: false }).addTo(aimLayer);
+      const km = distKm(from, aim);
+      if (km > 1) kmLabel(pts, km, color).addTo(aimLayer);
     }
-    pin(from, RED, 7).addTo(aimLayer);
+    if (pullEnd) {
+      L.polyline([[from.lat, from.lng], [pullEnd.lat, pullEnd.lng]], { color, weight: 3, opacity: 1, interactive: false }).addTo(aimLayer);
+      L.circleMarker([pullEnd.lat, pullEnd.lng], { radius: 7, color: '#fff', weight: 2, fillColor: color, fillOpacity: 1, interactive: false }).addTo(aimLayer);
+    }
+    pin(from, color, 8).addTo(aimLayer);
   }
 
-  // Move the aim by a number of screen pixels (so zooming in gives finer control)
-  function nudgeAim(dx, dy) {
+  // Slingshot: drag back from your pin. You fly the opposite way, twice as far as you pulled
+  // (on screen). The edge of the circle is 1,500 km, so half-way to the edge is a full pull.
+  let pullEnd = null;   // the end of the pulled-back line
+  function aimFromPull(dx, dy) {
     const m = me();
     if (!m || !center) return;
     const from = near(m.pos, center);
-    const start = aim || from;
-    const p = map.latLngToContainerPoint([start.lat, start.lng]).add([dx, dy]);
-    const ll = map.containerPointToLatLng(p);
-    let next = near({ lat: Math.max(-85, Math.min(85, ll.lat)), lng: ll.lng }, from);
-    if (distKm(from, next) > MAX_KM) next = near(towards(from, next, MAX_KM), from);
-    aim = next;
+    const pinPx = map.latLngToContainerPoint([from.lat, from.lng]);
+    const maxPull = mapEl.clientWidth / 4;
+    const len = Math.hypot(dx, dy);
+    if (len > maxPull) { dx *= maxPull / len; dy *= maxPull / len; }
+    const endLL = map.containerPointToLatLng(pinPx.add([dx, dy]));
+    const landLL = map.containerPointToLatLng(pinPx.subtract([dx * 2, dy * 2]));
+    pullEnd = near({ lat: endLL.lat, lng: endLL.lng }, from);
+    let land = near({ lat: Math.max(-85, Math.min(85, landLL.lat)), lng: landLL.lng }, from);
+    if (distKm(from, land) > MAX_KM) land = near(towards(from, land, MAX_KM), from);
+    aim = len < 3 ? null : land;
+    if (!aim) pullEnd = null;
     drawAim();
     updateButtons();
-    keepAimInView();
-  }
-  // If the aim gets near the edge of the circle, slide the map along with it
-  function keepAimInView() {
-    if (!aim) return;
-    const size = mapEl.clientWidth;
-    const p = map.latLngToContainerPoint([aim.lat, aim.lng]);
-    const c = size / 2;
-    const dx = p.x - c;
-    const dy = p.y - c;
-    const dist = Math.hypot(dx, dy);
-    const limit = c * 0.78;
-    if (dist > limit) map.panBy([(dx / dist) * (dist - limit), (dy / dist) * (dist - limit)], { animate: false });
   }
 
-  // ---------- Joystick (slingshot: pull back, the aim goes the other way) ----------
-  const stickTarget = { x: 0, y: 0 };   // where your finger is (-1..1)
-  const stickPos = { x: 0, y: 0 };      // where the knob is drawn (follows smoothly)
-  let stickPointer = null;
-  const keys = new Set();
-  let lastFrame = 0;
-
-  function stickFromEvent(e) {
-    const box = stick.getBoundingClientRect();
-    const r = box.width / 2;
-    let x = (e.clientX - (box.left + r)) / (r * 0.62);   // the knob can travel ~62% of the radius
-    let y = (e.clientY - (box.top + r)) / (r * 0.62);
-    const len = Math.hypot(x, y);
-    if (len > 1) { x /= len; y /= len; }
-    stickTarget.x = x;
-    stickTarget.y = y;
+  // Drag anywhere on the circle map to pull the slingshot back from your pin
+  let pullPointer = null;
+  function pullFromEvent(e) {
+    const m = me();
+    if (!m || !center) return;
+    const from = near(m.pos, center);
+    const pinPx = map.latLngToContainerPoint([from.lat, from.lng]);
+    const p = map.mouseEventToContainerPoint(e);
+    aimFromPull(p.x - pinPx.x, p.y - pinPx.y);
   }
-  stick.addEventListener('pointerdown', (e) => {
+  mapEl.addEventListener('pointerdown', (e) => {
     if (e.button !== 0 || !canAim()) return;
-    stickPointer = e.pointerId;
-    stick.setPointerCapture(e.pointerId);
-    stick.classList.add('is-pulling');
-    stickFromEvent(e);
+    pullPointer = e.pointerId;
+    mapEl.setPointerCapture(e.pointerId);
+    mapEl.classList.add('is-pulling');
+    pullFromEvent(e);
   });
-  stick.addEventListener('pointermove', (e) => { if (e.pointerId === stickPointer) stickFromEvent(e); });
+  mapEl.addEventListener('pointermove', (e) => {
+    if (e.pointerId !== pullPointer || !canAim()) return;
+    pullFromEvent(e);
+  });
   const letGo = (e) => {
-    if (e.pointerId !== stickPointer) return;
-    stickPointer = null;
-    stickTarget.x = 0;
-    stickTarget.y = 0;   // the knob springs back; the aim stays where it is
-    stick.classList.remove('is-pulling');
+    if (e.pointerId !== pullPointer) return;
+    pullPointer = null;   // the aim stays where you left it
+    mapEl.classList.remove('is-pulling');
   };
-  stick.addEventListener('pointerup', letGo);
-  stick.addEventListener('pointercancel', letGo);
+  mapEl.addEventListener('pointerup', letGo);
+  mapEl.addEventListener('pointercancel', letGo);
 
-  // Arrow keys / WASD move the aim directly
-  const KEY_DIRS = { ArrowUp: [0, -1], KeyW: [0, -1], ArrowDown: [0, 1], KeyS: [0, 1], ArrowLeft: [-1, 0], KeyA: [-1, 0], ArrowRight: [1, 0], KeyD: [1, 0] };
-  document.addEventListener('keydown', (e) => {
-    if (!visible || !KEY_DIRS[e.code] || e.target.closest('input, textarea')) return;
-    e.preventDefault();
-    keys.add(e.code);
-  });
-  document.addEventListener('keyup', (e) => keys.delete(e.code));
-  window.addEventListener('blur', () => keys.clear());
-
+  let lastFrame = 0;
   function frame(now) {
     requestAnimationFrame(frame);
-    const dt = Math.min(0.05, (now - (lastFrame || now)) / 1000);
     lastFrame = now;
     if (!visible) return;
-
-    // Knob glides toward your finger (and back to the middle when you let go)
-    const follow = 1 - Math.pow(0.0001, dt);   // smooth, same feel at any frame rate
-    stickPos.x += (stickTarget.x - stickPos.x) * follow;
-    stickPos.y += (stickTarget.y - stickPos.y) * follow;
-    const box = stick.clientWidth / 2 * 0.62;
-    knob.style.transform = `translate(${(stickPos.x * box).toFixed(2)}px, ${(stickPos.y * box).toFixed(2)}px)`;
-
-    if (canAim()) {
-      // Slingshot: the aim moves away from where you pull. Further pull = faster.
-      const pull = Math.hypot(stickPos.x, stickPos.y);
-      if (stickPointer !== null && pull > 0.04) {
-        const speed = 560 * Math.pow(pull, 1.7);   // px per second at full pull
-        nudgeAim((-stickPos.x / pull) * speed * dt, (-stickPos.y / pull) * speed * dt);
-      }
-      let kx = 0;
-      let ky = 0;
-      keys.forEach((k) => { kx += KEY_DIRS[k][0]; ky += KEY_DIRS[k][1]; });
-      if (kx || ky) {
-        const len = Math.hypot(kx, ky);
-        nudgeAim((kx / len) * 260 * dt, (ky / len) * 260 * dt);
-      }
-    }
     tickTimer();
   }
   requestAnimationFrame(frame);
@@ -428,6 +618,7 @@
   redoBtn.addEventListener('click', () => {
     if (!canAim()) return;
     aim = null;
+    pullEnd = null;
     drawAim();
     updateButtons();
   });
@@ -452,10 +643,34 @@
   okBtn.addEventListener('keydown', (e) => { if ((e.key === 'Enter' || e.key === ' ') && !e.repeat) { e.preventDefault(); startHold(); } });
   okBtn.addEventListener('keyup', (e) => { if (e.key === 'Enter' || e.key === ' ') cancelHold(); });
 
+  let finding = false;   // runner: looking for the street-view photo to land on
   function commit() {
     if (!aim || !canAim()) { cancelHold(); return; }
     locked = true;
     okBtn.classList.remove('is-holding');
+    const m = me();
+    if (room.phase === 'runner' && m && MAPILLARY_TOKEN) {
+      // Runners land on the nearest real street-view photo, so taggers have something to look at
+      const target = { lat: aim.lat, lng: wrapLng(aim.lng) };
+      const from = m.pos;
+      finding = true;
+      updateButtons();
+      render();
+      // Don't search past the clock (keep ~1.5 s to send the bounce)
+      const left = room.deadline ? room.deadline - serverNow() : 60000;
+      findLanding(from, target, Math.max(1500, Math.min(12000, left - 1500))).then((img) => {
+        finding = false;
+        console.info('[Geobouncer] Runner landing photo:', img ? `${img.id} (${img.pano ? '360°' : 'flat'}, ${img.km.toFixed(2)} km from the search spot)` : 'none found, using satellite');
+        if (img) {
+          lastImageOf.set(m.id, img.id);
+          sendToServer({ type: 'shoot', lat: img.lat, lng: wrapLng(img.lng), imageId: img.id });
+        } else {
+          sendToServer({ type: 'shoot', ...target });   // nowhere with photos: the satellite view stands in
+        }
+        render();
+      });
+      return;
+    }
     sendToServer({ type: 'shoot', lat: aim.lat, lng: wrapLng(aim.lng) });
     updateButtons();
     render();
@@ -466,7 +681,7 @@
     okBtn.disabled = !can || !aim;
     redoBtn.disabled = !can || !aim;
     okBtn.classList.toggle('is-locked', locked);
-    stick.classList.toggle('is-off', !can);
+    mapEl.classList.toggle('can-aim', can);
   }
 
   // ---------- Countdown ----------
@@ -487,8 +702,19 @@
     const now = serverNow();
     const total = room.deadline - (room.turnStart || room.deadline);
     const left = now < room.turnStart ? total : Math.max(0, room.deadline - now);
-    // Out of time with an aim ready: send it
-    if (left <= 350 && aim && canAim()) commit();
+    // Out of time: send what you've got. Runners send a bit early (finding the photo takes a moment),
+    // and a runner who never aimed gets a random bounce.
+    if (canAim() && now >= (room.turnStart || 0)) {
+      const runnerTurn = room.phase === 'runner';
+      if (runnerTurn && left <= 6000) {
+        if (!aim) {
+          const a = Math.random() * Math.PI * 2;
+          const pull = (0.55 + Math.random() * 0.45) * (mapEl.clientWidth / 4);
+          aimFromPull(Math.cos(a) * pull, Math.sin(a) * pull);
+        }
+        commit();
+      } else if (!runnerTurn && left <= 350 && aim) commit();
+    }
     const secs = Math.ceil(left / 1000);
     shownSeconds = secs;
     const clock = secs >= 60 ? `${Math.floor(secs / 60)}:${String(secs % 60).padStart(2, '0')}` : `0:${String(secs).padStart(2, '0')}`;
@@ -498,8 +724,10 @@
   // ---------- Player list ----------
   const MODE_NAMES = { bounces: 'Most Bounces', catches: 'Most Catches', points: 'Most Points' };
   const SCORE_WORD = { bounces: ['Bounce', 'Bounces'], catches: ['Catch', 'Catches'], points: ['Point', 'Points'] };
-  const TICK_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>';
-  const DOTS_SVG = '<svg viewBox="0 0 24 24" fill="currentColor"><circle cx="5" cy="12" r="2"/><circle cx="12" cy="12" r="2"/><circle cx="19" cy="12" r="2"/></svg>';
+  const TICK_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>';
+  // Tagger: a map pin. Runner: a person standing on a ring.
+  const TAGGER_SVG = '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 12q.83 0 1.41-.59T14 10t-.59-1.41T12 8t-1.41.59T10 10t.59 1.41T12 12Zm0 9.63q-.2 0-.4-.08t-.35-.2Q7.6 18.13 5.8 15.36T4 10.2q0-3.75 2.41-5.98T12 2t5.59 2.22T20 10.2q0 2.4-1.8 5.16t-5.45 5.99q-.15.13-.35.2t-.4.08Z"/></svg>';
+  const RUNNER_SVG = '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M12,23q-4.65,0-7.83-1.74T1,17q0-0.73 0.3-1.41t0.88-1.34t1.41-1.16q0.84-0.51 1.89-0.94Q5.85,12 6.21,12.19T6.7,12.77q0.13,0.38-0.06,0.74T6.08,14.05q-0.7,0.28-1.26,0.61T3.85,15.4q-0.42,0.4-0.64,0.81T3,17q0,1.6 2.7,2.8T12,21t6.3-1.2T21,17q0-0.38-0.21-0.79T20.15,15.4q-0.4-0.4-0.96-0.74t-1.26-0.61q-0.38-0.17-0.56-0.54T17.3,12.77q0.13-0.4 0.49-0.59t0.74-0.04q0.93,0.38 1.69,0.84T21.55,14q0.73,0.67 1.090,1.44T23,17q0,2.52-3.17,4.26T12,23Zm-2-4q-0.42,0-0.71-0.29Q9,18.43 9,18V8H5Q4.58,8 4.29,7.71Q4,7.43 4,7T4.29,6.29T5,6H19q0.43,0 0.71,0.29T20,7T19.71,7.71T19,8H15V18q0,0.43-0.29,0.71T14,19t-0.71-0.29Q13,18.43 13,18V14H11v4q0,0.43-0.29,0.71T10,19ZM12,5q-0.82,0-1.41-0.59T10,3q0-0.83 0.59-1.41T12,1t1.41,0.59T14,3q0,0.82-0.59,1.41T12,5Z"/></svg>';
 
   function renderBoard() {
     if (!room) return;
@@ -509,26 +737,32 @@
     const mine = playerId();
     room.players.forEach((p, i) => {
       const li = document.createElement('li');
-      li.className = 'game-board-row' + (p.connected ? '' : ' is-gone') + (isRunnerId(p.id) ? ' is-runner' : '');
+      li.className = 'game-board-row' + (p.connected ? '' : ' is-gone');
       const name = document.createElement('span');
       name.className = 'game-board-name';
       const b = document.createElement('b');
       b.textContent = displayName(p, i) + (p.id === mine ? ' (you)' : '');
       name.appendChild(b);
-      // Locked in this turn? (only people whose turn it is)
-      const theirTurn = (room.phase === 'runner' && isRunnerId(p.id)) || (room.phase === 'taggers' && !isRunnerId(p.id));
-      if (theirTurn && p.connected) {
-        const mark = document.createElement('span');
-        mark.className = 'game-board-mark' + (p.hasShot ? '' : ' is-waiting');
-        mark.innerHTML = p.hasShot ? TICK_SVG : DOTS_SVG;
-        mark.title = p.hasShot ? 'Locked in' : 'Not done';
-        name.appendChild(mark);
+      // Right side: tick (locked in this turn) · role icon · score
+      const right = document.createElement('span');
+      right.className = 'game-board-right';
+      if (p.hasShot && p.connected) {
+        const tick = document.createElement('span');
+        tick.className = 'game-board-icon game-board-tick';
+        tick.title = 'Locked in';
+        tick.innerHTML = TICK_SVG;
+        right.appendChild(tick);
       }
+      const roleIcon = document.createElement('span');
+      roleIcon.className = 'game-board-icon';
+      roleIcon.title = isRunnerId(p.id) ? 'Runner' : 'Tagger';
+      roleIcon.innerHTML = isRunnerId(p.id) ? RUNNER_SVG : TAGGER_SVG;
       const score = document.createElement('span');
       score.className = 'game-board-score';
       const n = p.stats[mode];
       score.textContent = `${n} ${SCORE_WORD[mode][n === 1 ? 0 : 1]}`;
-      li.append(name, score);
+      right.append(roleIcon, score);
+      li.append(name, right);
       boardList.appendChild(li);
     });
   }
@@ -578,10 +812,12 @@
     if (key !== turnKey) {
       turnKey = key;
       aim = null;
+      pullEnd = null;
       locked = false;
       okBtn.classList.remove('is-holding');
       headings.clear();
       chosenView = null;
+      finding = false;
       if (m.pos) centerOn(m.pos);
     }
     if (m.hasShot) {
@@ -591,18 +827,23 @@
 
     // Left side
     const views = room.phase === 'taggers' ? (room.views || []) : [];
+    // Remember the photo of every landing we've been shown (a runner sees theirs again next turn)
+    views.forEach((v) => { if (v.imageId) lastImageOf.set(v.runnerId, v.imageId); });
     if (room.phase === 'runner') {
       renderTabs([]);
-      if (amRunner) { setViewWait(''); viewKey = 'me'; showSpot(m.pos, 'me'); }
-      else { setViewWait(runners.length > 1 ? `${runnerNames} are bouncing…` : `${runnerNames} is bouncing…`); showSpot(null); }
+      if (amRunner) {
+        if (finding) setViewWait('Finding street view…');
+        else setViewWait('');
+        viewKey = 'me';
+        showWhereIAm(m);
+      } else { setViewWait(runners.length > 1 ? `${runnerNames} are bouncing…` : `${runnerNames} is bouncing…`); showSpot(null); }
     } else if (room.phase === 'taggers') {
       if (!views.some((v) => v.runnerId === chosenView)) chosenView = views.some((v) => v.runnerId === m.id) ? m.id : (views[0] && views[0].runnerId);
       renderTabs(views);
       const v = views.find((x) => x.runnerId === chosenView);
-      const spot = v && v.spot;
-      setViewWait(spot ? '' : 'Loading the view…');
       viewKey = chosenView;
-      showSpot(spot, chosenView);
+      if (v && v.imageId) { if (!failedImages.has(v.imageId)) setViewWait(''); showStreet(v.imageId, v.spot, chosenView); }
+      else { setViewWait(v && v.spot ? '' : 'Loading the view…'); showSpot(v && v.spot, chosenView); }
     } else {
       renderTabs([]);
     }
@@ -610,14 +851,14 @@
     // Status line
     const waitingForStart = room.turnStart && serverNow() < room.turnStart;
     if (room.phase === 'runner') {
-      if (amRunner) setStatus(prefix + (locked ? 'Bounced! Waiting for the taggers…' : 'Bounce away! Pull the joystick back to aim, then hold ✓.'));
+      if (amRunner) setStatus(prefix + (locked ? 'Bounced! Waiting for the taggers…' : 'Bounce away! Drag back on the map to aim, then hold ✓.'));
       else setStatus(prefix + `${runnerNames} ${runners.length > 1 ? 'are' : 'is'} running. Get ready to chase!`);
     } else if (room.phase === 'taggers') {
       const taggers = room.players.filter((p) => p.connected && !isRunnerId(p.id));
       const done = taggers.filter((p) => p.hasShot).length;
       if (amRunner) setStatus(prefix + `Hiding… ${done}/${taggers.length} taggers locked in`);
       else if (locked) setStatus(prefix + `Locked in! Waiting for the others (${done}/${taggers.length})`);
-      else setStatus(prefix + `Where did ${runners.length > 1 ? 'the runners' : runnerNames} land? Pull the joystick back to aim, then hold ✓.`);
+      else setStatus(prefix + `Where did ${runners.length > 1 ? 'the runners' : runnerNames} land? Drag back on the map to aim, then hold ✓.`);
     }
     if (waitingForStart) setStatus(prefix + 'Get ready…');
 
@@ -650,8 +891,8 @@
     revealing = true;
     locked = false;
     aim = null;
-    stickTarget.x = 0;
-    stickTarget.y = 0;
+    pullEnd = null;
+    pullPointer = null;
     okBtn.classList.remove('is-holding', 'is-locked');
     setBoardOpen(false);
     aimLayer.clearLayers();
@@ -677,7 +918,8 @@
     runnerSpots.forEach((r) => spots.push(r.spot));
 
     // Zoom out to fit everything
-    map.setMinZoom(1);
+    map.setMinZoom(0);
+    map.setMaxZoom(9);
     if (spots.length) {
       const bounds = L.latLngBounds(spots.map((p) => [p.lat, p.lng]));
       const pad = mapEl.clientWidth * 0.22;
@@ -688,11 +930,17 @@
 
     // Every tagger's shot flies at the same time
     await Promise.all(flights.map((f) => animateLine(f.pts, { color: f.color, weight: 3, opacity: 0.9, interactive: false }, 1300)));
+    const shotLabels = [];
     result.shots.forEach((s) => {
       const color = s.id === playerId() ? RED : GRAY;
       const end = near(s.to, base);
-      const label = s.km === null || s.km === undefined ? nameOf(s.id) : `${youOr(s.id)} · ${fmtKm(s.km)}`;
-      pin(end, color, 6, label).addTo(revealLayer);
+      pin(end, color, 6).addTo(revealLayer);
+      shotLabels.push({ spot: end, label: s.km === null || s.km === undefined ? youOr(s.id) : `${youOr(s.id)} · ${fmtKm(s.km)}` });
+    });
+    mergedLabels(shotLabels).forEach((g2) => {
+      L.circleMarker([g2.spot.lat, g2.spot.lng], { radius: 0.1, opacity: 0, fillOpacity: 0 })
+        .bindTooltip(g2.labels.map(escapeHtml).join('<br>'), { permanent: true, direction: 'top', offset: [0, -7], className: 'game-pin-label' })
+        .addTo(revealLayer);
     });
     await wait(350);
 
@@ -711,7 +959,7 @@
       }).addTo(revealLayer);
       pin(h.spot, BLUE, 8, youOr(h.id)).addTo(revealLayer);
     });
-    if (runners[0]) { setViewWait(''); viewKey = 'reveal'; showSpot(runners[0].pos, 'reveal'); }
+    if (runners[0] && !streetOn) { setViewWait(''); viewKey = 'reveal'; showSpot(runners[0].pos, 'reveal'); }
 
     // What happened
     const parts = [];
@@ -800,7 +1048,6 @@
     visible = false;
     revealing = false;
     clearTimeout(holdTimer);
-    keys.clear();
     setBoardOpen(false);
     screen.classList.remove('is-visible');
     screen.setAttribute('aria-hidden', 'true');
@@ -849,7 +1096,7 @@
     render();
   }
 
-  // When the "Get ready" pause ends, redraw so the joystick wakes up
+  // When the "Get ready" pause ends, redraw so aiming wakes up
   setInterval(() => {
     if (visible && !revealing && room && room.turnStart && Math.abs(serverNow() - room.turnStart) < 600) render();
   }, 250);
@@ -859,8 +1106,9 @@
     map.invalidateSize();
     viewMap.invalidateSize();
     fitZoom = zoomForRange(center.lat);
-    map.setMinZoom(fitZoom - 0.5);
+    lockView(center, fitZoom);
     if (viewSpot) viewMap.setView([viewSpot.lat, viewSpot.lng], viewZoom, { animate: false });
+    if (street && streetOn) street.resize();
   });
 
   window.Game = {
